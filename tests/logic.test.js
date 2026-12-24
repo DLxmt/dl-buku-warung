@@ -162,4 +162,29 @@ check('stok botolan per penitip + manual + tidak minus', () => {
   assert.strictEqual(round.stock.botolan['Pak Haji'], 0, 'stok ikut cadangan/sinkron');
 });
 
+// Catatan sendiri + edit nama/warna chip
+check('catatan sendiri: tambah, saldo, ambil, rename warna, normalize, hapus', () => {
+  const st = L.emptyState();
+  const r = L.addCustomPocket(st, 'Uang Galon', '#db2777');
+  assert.strictEqual(r.ok, true);
+  const id = r.id;
+  assert.strictEqual(L.customEntry(st, id, 'manual', '50.000', { date: '2026-12-24' }).balance, 50000);
+  assert.strictEqual(L.customEntry(st, id, 'ambil', 20000, { date: '2026-12-24' }).balance, 30000);
+  assert.strictEqual(L.customEntry(st, id, 'ambil', 99999, { date: '2026-12-24' }).ok, false);
+  assert.strictEqual(L.renamePocket(st, 'rokok', 'Rokokku', '#dc2626').ok, true);
+  assert.strictEqual(L.pocketMeta(st, 'rokok').name, 'Rokokku');
+  assert.strictEqual(L.pocketMeta(st, 'rokok').color, '#dc2626');
+  assert.strictEqual(L.pocketMeta(st, 'botolan').name, 'Celengan Botolan', 'default tidak berubah');
+  const round = L.normalizeState(JSON.parse(JSON.stringify(st)));
+  assert.strictEqual(L.pocketBalance(round, id), 30000, 'saldo catatan sendiri ikut cadangan');
+  assert.strictEqual(L.pocketMeta(round, id).color, '#db2777');
+  assert.strictEqual(L.pocketMeta(round, 'rokok').name, 'Rokokku', 'nama edit ikut cadangan');
+  const old = L.normalizeState({ savings: [{ pocket: 'rokok', type: 'manual', amount: 1000, date: '2026-12-24' }] });
+  assert.strictEqual(L.pocketBalance(old, 'rokok'), 1000, 'data lama tanpa catatan sendiri tetap terbaca');
+  assert.deepStrictEqual(old.settings.customPockets, []);
+  assert.strictEqual(L.deleteCustomPocket(round, id).ok, true);
+  assert.strictEqual(round.savings.filter(s => s.pocket === id).length, 0);
+  assert.strictEqual(L.deleteCustomPocket(round, 'rokok').ok, false, 'bawaan tidak bisa dihapus');
+});
+
 console.log('\nSemua ' + passed + ' tes logika lulus.');

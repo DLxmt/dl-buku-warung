@@ -1,5 +1,14 @@
 # Catatan Perubahan
 
+## 0.3.1 — 24 Desember 2026
+
+- 🐷 Celengan ringkas: kartu Uang Rokok & Celengan Botolan (dan Harian) lebih kecil, riwayat 3 terakhir + tombol lihat semua. Nama tiap catatan bisa diedit (✏️) dengan chip label berwarna yang warnanya bisa diganti dari palet. Bisa **＋ Tambah catatan sendiri** (nama bebas + warna chip, saldo/tambah manual/ambil/riwayat/hapus sendiri), tampil juga di Beranda & Laporan, ikut cadangan/sinkron.
+- Input angka uang otomatis memakai titik ribuan saat mengetik (contoh: 10000 menjadi 10.000) di semua formulir jumlah.
+- 🔍 Skala tampilan 70%–150% di Pengaturan aplikasi, tersimpan dan langsung diterapkan.
+- 🎨 Tema terang & gelap (navy) di Pengaturan aplikasi, tersimpan; status bar Android menyatu dengan latar aplikasi mengikuti tema (@capacitor/status-bar + styles.xml).
+- 🔄 Pembaruan dipindah ke bawah (setelah Pengembang) dan diperkecil jadi satu baris ringkas.
+- 🧾 Daftar kas per hari: satu kartu ringkas dua kolom — kiri 🌅 Pagi + 🌇 Sore, kanan 🌙 Malam — dengan subtotal per waktu dan total hari; tidak lagi menumpuk kartu penuh per transaksi.
+
 ## 0.3.0 — 24 Desember 2026
 
 - Hasil penjualan hari ini terpisah kanan-kiri: kiri Pagi, kanan Sore + Malam (tab Kas; ringkasan di Beranda). Transaksi punya waktu pagi/sore/malam, otomatis dari jam, bisa diganti; data lama tanpa waktu dianggap pagi.

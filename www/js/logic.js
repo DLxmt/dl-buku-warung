@@ -21,12 +21,100 @@
   }
 
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
-  function num(v) { var n = Number(String(v == null ? '' : v).replace(/[^0-9.-]/g, '')); return isFinite(n) ? Math.round(n) : 0; }
+  function num(v) { var n = Number(String(v == null ? '' : v).replace(/\./g, '').replace(/[^0-9-]/g, '')); return isFinite(n) ? Math.round(n) : 0; }
   function todayStr(d) { d = d || new Date(); var p = function (x) { return String(x).padStart(2, '0'); }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
   function validDate(s) { return /^\d{4}-\d{2}-\d{2}/.test(String(s || '')) ? String(s).slice(0, 10) : todayStr(); }
 
+  var POCKET_DEFS = {
+    harian: { name: 'Celengan Harian', color: '#16a34a', icon: '🐷' },
+    rokok: { name: 'Uang Rokok', color: '#9333ea', icon: '🚬' },
+    botolan: { name: 'Celengan Botolan', color: '#0d9488', icon: '🍾' }
+  };
+  function normColor(c, fallback) {
+    c = String(c || '').trim();
+    return /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : fallback;
+  }
   function emptyState() {
-    return { version: 1, settings: { dailyTarget: 10000 }, transactions: [], bons: [], savings: [], stock: { rokokBatang: 0, rokokPerBungkus: 12, botolan: {} } };
+    return { version: 1, settings: { dailyTarget: 10000, pocketMeta: {}, customPockets: [] }, transactions: [], bons: [], savings: [], stock: { rokokBatang: 0, rokokPerBungkus: 12, botolan: {} } };
+  }
+  function normCustomPockets(raw) {
+    var out = [], seen = {};
+    if (!Array.isArray(raw)) return out;
+    raw.forEach(function (c) {
+      if (!c || typeof c !== 'object') return;
+      var id = String(c.id || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+      var name = String(c.name || c.nama || '').trim();
+      if (!id || POCKET_DEFS[id] || seen[id] || !name) return;
+      seen[id] = true;
+      out.push({ id: id, name: name, color: normColor(c.color, '#2563eb') });
+    });
+    return out;
+  }
+  function normPocketMeta(raw) {
+    var out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.keys(POCKET_DEFS).forEach(function (id) {
+      var m = raw[id];
+      if (!m || typeof m !== 'object') return;
+      var name = String(m.name || '').trim();
+      out[id] = { name: name || POCKET_DEFS[id].name, color: normColor(m.color, POCKET_DEFS[id].color) };
+    });
+    return out;
+  }
+  function ensureSettings(st) {
+    if (!st.settings) st.settings = { dailyTarget: 10000 };
+    if (!st.settings.pocketMeta) st.settings.pocketMeta = {};
+    if (!Array.isArray(st.settings.customPockets)) st.settings.customPockets = [];
+    return st.settings;
+  }
+  function pocketMeta(st, id) {
+    var set = ensureSettings(st);
+    if (POCKET_DEFS[id]) {
+      var m = set.pocketMeta[id] || {};
+      return { id: id, name: String(m.name || '').trim() || POCKET_DEFS[id].name, color: normColor(m.color, POCKET_DEFS[id].color), icon: POCKET_DEFS[id].icon, custom: false };
+    }
+    var c = set.customPockets.filter(function (x) { return x.id === id; })[0];
+    if (c) return { id: id, name: c.name, color: normColor(c.color, '#2563eb'), icon: '📒', custom: true };
+    return { id: id, name: String(id || ''), color: '#2563eb', icon: '📒', custom: true };
+  }
+  function allPockets(st) {
+    return ['harian', 'rokok', 'botolan'].concat(ensureSettings(st).customPockets.map(function (c) { return c.id; }))
+      .map(function (id) { return pocketMeta(st, id); });
+  }
+  function addCustomPocket(st, name, color) {
+    name = String(name || '').trim();
+    if (!name) return { ok: false, error: 'Nama catatan wajib diisi.' };
+    var id = 'catatan-' + uid();
+    ensureSettings(st).customPockets.push({ id: id, name: name, color: normColor(color, '#2563eb') });
+    return { ok: true, id: id };
+  }
+  function renamePocket(st, id, name, color) {
+    name = String(name || '').trim();
+    if (!name) return { ok: false, error: 'Nama catatan wajib diisi.' };
+    var set = ensureSettings(st);
+    if (POCKET_DEFS[id]) {
+      set.pocketMeta[id] = { name: name, color: normColor(color, pocketMeta(st, id).color) };
+      return { ok: true };
+    }
+    var c = set.customPockets.filter(function (x) { return x.id === id; })[0];
+    if (!c) return { ok: false, error: 'Catatan tidak ditemukan.' };
+    c.name = name; c.color = normColor(color, c.color);
+    return { ok: true };
+  }
+  function deleteCustomPocket(st, id) {
+    var set = ensureSettings(st);
+    if (POCKET_DEFS[id]) return { ok: false, error: 'Catatan bawaan tidak bisa dihapus.' };
+    set.customPockets = set.customPockets.filter(function (c) { return c.id !== id; });
+    st.savings = st.savings.filter(function (s) { return s.pocket !== id; });
+    return { ok: true };
+  }
+  function customEntry(st, id, kind, amount, opts) {
+    opts = opts || {};
+    var amt = Math.abs(num(amount));
+    if (!amt) return { ok: false, error: 'Jumlah harus lebih dari Rp0.' };
+    if (kind === 'ambil' && amt > pocketBalance(st, id)) return { ok: false, error: 'Saldo ' + pocketMeta(st, id).name + ' tidak cukup.' };
+    addSaving(st, { pocket: id, type: kind === 'ambil' ? 'ambil' : 'manual', amount: kind === 'ambil' ? -amt : amt, date: validDate(opts.date), note: opts.note || (kind === 'ambil' ? 'Ambil' : 'Tambah manual') });
+    return { ok: true, balance: pocketBalance(st, id) };
   }
 
   function normTx(t) {
@@ -61,10 +149,12 @@
       date: validDate(b.date || b.tanggal), note: String(b.note || b.catatan || ''), payments: payments
     };
   }
-  function normSaving(s) {
+  function normSaving(s, allowedCustom) {
     if (!s || typeof s !== 'object') return null;
     var pocket = String(s.pocket || s.kantong || '').toLowerCase();
-    if (['harian', 'rokok', 'botolan'].indexOf(pocket) < 0) return null;
+    var isBuiltin = ['harian', 'rokok', 'botolan'].indexOf(pocket) >= 0;
+    var isCustom = allowedCustom ? allowedCustom.indexOf(pocket) >= 0 : /^catatan-[a-z0-9-]+$/.test(pocket);
+    if (!isBuiltin && !isCustom) return null;
     var amount = num(s.amount != null ? s.amount : (s.jumlah != null ? s.jumlah : s.nominal));
     if (!amount) return null;
     return {
@@ -84,12 +174,14 @@
       var src = (raw.data && typeof raw.data === 'object') ? raw.data : raw;
       var target = num(src.settings && (src.settings.dailyTarget != null ? src.settings.dailyTarget : src.settings.targetHarian));
       if (target > 0) st.settings.dailyTarget = target;
+      st.settings.pocketMeta = normPocketMeta(src.settings && src.settings.pocketMeta);
+      st.settings.customPockets = normCustomPockets(src.settings && src.settings.customPockets);
       var txs = src.transactions || src.kas || src.transaksi || [];
       var bons = src.bons || src.bon || src.daftarBon || [];
       var savs = src.savings || src.celengan || src.kantong || [];
       if (Array.isArray(txs)) st.transactions = txs.map(normTx).filter(Boolean);
       if (Array.isArray(bons)) st.bons = bons.map(normBon).filter(Boolean);
-      if (Array.isArray(savs)) st.savings = savs.map(normSaving).filter(Boolean);
+      if (Array.isArray(savs)) { var allowed = st.settings.customPockets.map(function (c) { return c.id; }); st.savings = savs.map(function (x) { return normSaving(x, allowed); }).filter(Boolean); }
       var stk = src.stock || src.stok || {};
       st.stock.rokokBatang = Math.max(0, num(stk.rokokBatang != null ? stk.rokokBatang : stk.rokok));
       var per = num(stk.rokokPerBungkus); if (per > 0) st.stock.rokokPerBungkus = per;
@@ -106,6 +198,12 @@
       var seen = {}; list.forEach(function (x) { seen[x.id] = true; });
       items.forEach(function (x) { if (!seen[x.id]) { list.push(x); seen[x.id] = true; } });
     }
+    inc.settings.customPockets.forEach(function (c) {
+      if (!out.settings.customPockets.some(function (x) { return x.id === c.id; })) out.settings.customPockets.push(c);
+    });
+    Object.keys(inc.settings.pocketMeta).forEach(function (id) {
+      if (!out.settings.pocketMeta[id]) out.settings.pocketMeta[id] = inc.settings.pocketMeta[id];
+    });
     addAll(out.transactions, inc.transactions);
     addAll(out.bons, inc.bons);
     addAll(out.savings, inc.savings);
@@ -310,6 +408,8 @@
     uid: uid, num: num, todayStr: todayStr, emptyState: emptyState, normalizeState: normalizeState, mergeState: mergeState,
     cashBalance: cashBalance, addTx: addTx, bonRemaining: bonRemaining, bonStatus: bonStatus, totalUnpaid: totalUnpaid,
     payBon: payBon, pocketBalance: pocketBalance, addSaving: addSaving, nabungHariIni: nabungHariIni,
+    POCKET_DEFS: POCKET_DEFS, pocketMeta: pocketMeta, allPockets: allPockets, addCustomPocket: addCustomPocket,
+    renamePocket: renamePocket, deleteCustomPocket: deleteCustomPocket, customEntry: customEntry,
     dailyStreak: dailyStreak, rokokEntry: rokokEntry, botolanOwed: botolanOwed, botolanDeposit: botolanDeposit,
     botolanHandOver: botolanHandOver, txToCsv: txToCsv, csvToTx: csvToTx, monthSummary: monthSummary
   };
