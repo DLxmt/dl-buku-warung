@@ -1,6 +1,6 @@
 'use strict';
 var L = window.KasLogic;
-var APP_VERSION = '0.3.9';
+var APP_VERSION = '0.4.0';
 var state = load();
 var tab = 'beranda';
 var kasFilter = { q: '', type: 'semua', month: L.todayStr().slice(0, 7) };
@@ -50,7 +50,7 @@ var storageQuotaState = 'idle'; // idle | loading | done | error
 var storageQuotaText = '';
 
 function loadSyncMeta() {
-  var base = { enabled: true, email: '', refreshToken: '', accessToken: '', accessExpiresAt: 0, fileId: '', localUpdatedAt: '', lastSyncedUpdatedAt: '', lastSyncAt: '', lastBackupSize: 0, backupFreq: 'manual', deviceId: '' };
+  var base = { enabled: true, email: '', nativeAuth: false, refreshToken: '', accessToken: '', accessExpiresAt: 0, fileId: '', localUpdatedAt: '', lastSyncedUpdatedAt: '', lastSyncAt: '', lastBackupSize: 0, backupFreq: 'manual', deviceId: '' };
   try {
     var raw = JSON.parse(localStorage.getItem(SYNC_META_KEY) || 'null');
     if (raw && typeof raw === 'object') for (var k in base) if (raw[k] !== undefined) base[k] = raw[k];
@@ -66,7 +66,7 @@ function oauthClientId() {
   return String(c.GOOGLE_OAUTH_CLIENT_ID || '').trim();
 }
 function syncConfigured() { return !!oauthClientId(); }
-function syncConnected() { return !!(syncMeta.refreshToken || syncMeta.accessToken); }
+function syncConnected() { return !!(syncMeta.refreshToken || syncMeta.accessToken || (syncMeta.nativeAuth && syncMeta.email)); }
 function fmtBackupSize(bytes) {
   var b = Number(bytes) || 0;
   if (b < 1024) return b + ' B';
@@ -111,6 +111,27 @@ function oauthPlugin() {
   var cap = window.Capacitor;
   return cap && cap.Plugins ? cap.Plugins.GenericOAuth2 : null;
 }
+function googleAuthPlugin() {
+  var cap = window.Capacitor;
+  return cap && cap.Plugins ? cap.Plugins.GoogleAuth : null;
+}
+async function nativeAuthorize(forceAccountPicker) {
+  var plugin = googleAuthPlugin();
+  if (!plugin) throw new Error('NATIVE_TIDAK_TERSEDIA');
+  var resp = await plugin.authorize({ forceAccountPicker: !!forceAccountPicker });
+  if (!resp || !resp.accessToken) throw new Error('TOKEN_KEDALUWARSA');
+  syncMeta.nativeAuth = true;
+  storeTokens({ accessToken: resp.accessToken, refreshToken: '', expiresIn: 3300 });
+  return resp.accessToken;
+}
+async function fetchGoogleEmail() {
+  try {
+    var r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + syncMeta.accessToken } });
+    if (!r.ok) return '';
+    var data = await r.json();
+    return data && data.email ? String(data.email) : '';
+  } catch (e) { return ''; }
+}
 function scheduleAutoSync() {
   if (!syncMeta.enabled || !syncConnected() || !syncConfigured()) return;
   clearTimeout(syncTimer);
@@ -139,6 +160,10 @@ function storeTokens(tok) {
   saveSyncMeta();
 }
 async function refreshAccessToken() {
+  if (googleAuthPlugin() && (syncMeta.nativeAuth || !syncMeta.refreshToken)) {
+    await nativeAuthorize(false);
+    return;
+  }
   if (!syncMeta.refreshToken) throw new Error('TOKEN_KEDALUWARSA');
   var plugin = oauthPlugin();
   if (plugin && plugin.refreshToken) {
@@ -265,7 +290,29 @@ async function syncNow(reason) {
     syncBusy = false;
   }
 }
-async function connectDrive() { // selalu tampilkan pemilih akun Google
+async function connectDrive() { // pemilih akun Google native ala WhatsApp
+  if (googleAuthPlugin()) {
+    try {
+      await nativeAuthorize(true);
+      var prevEmailN = syncMeta.email;
+      var emailN = await fetchGoogleEmail();
+      if (emailN) syncMeta.email = emailN;
+      if (prevEmailN && syncMeta.email && prevEmailN !== syncMeta.email) {
+        syncMeta.fileId = ''; syncMeta.lastSyncedUpdatedAt = '';
+      }
+      storageQuotaState = 'idle'; storageQuotaText = '';
+      syncMeta.enabled = true;
+      saveSyncMeta();
+      toast('Terhubung ke Google Drive' + (syncMeta.email ? ' (' + syncMeta.email + ')' : '') + '.');
+      fetchStorageQuota();
+      if (tab === 'data') render();
+      syncNow('manual');
+    } catch (e) {
+      var codeN = String(e && e.message || e || '');
+      toast(codeN.indexOf('USER_CANCELLED') >= 0 || codeN.indexOf('dibatalkan') >= 0 ? 'Pemilihan akun Google dibatalkan.' : 'Login Google gagal: ' + codeN);
+    }
+    return;
+  }
   if (!syncConfigured()) { toast('Sinkron otomatis belum dikonfigurasi: isi GOOGLE_OAUTH_CLIENT_ID di www/js/config.js dulu (panduan di README).'); return; }
   var plugin = oauthPlugin();
   if (!plugin) { toast('Login Google hanya bisa dari aplikasi Android Buku Warung, bukan dari browser.'); return; }
@@ -302,7 +349,7 @@ async function connectDrive() { // selalu tampilkan pemilih akun Google
 }
 function disconnectDrive() {
   if (!confirm('Putuskan hubungan Google Drive? Data di HP dan di Drive tidak dihapus, sinkron otomatis berhenti.')) return;
-  syncMeta.email = ''; syncMeta.refreshToken = ''; syncMeta.accessToken = ''; syncMeta.accessExpiresAt = 0; syncMeta.fileId = '';
+  syncMeta.email = ''; syncMeta.nativeAuth = false; syncMeta.refreshToken = ''; syncMeta.accessToken = ''; syncMeta.accessExpiresAt = 0; syncMeta.fileId = '';
   syncStatusText = 'Hubungan Google Drive diputus.';
   storageQuotaState = 'idle'; storageQuotaText = '';
   saveSyncMeta();
@@ -828,7 +875,7 @@ function viewData() {
     '<label class="switchrow"><input type="checkbox" id="syncToggle"' + (syncMeta.enabled ? ' checked' : '') + '><span>Sinkron otomatis<small>Upload otomatis ±3 detik sesudah data berubah; cek versi Drive saat aplikasi dibuka dan saat kembali online.</small></span></label></div>' +
     '<div class="actions"><button class="btn btn-teal btn-small" data-act="drive-restore">♻️ Pulihkan dari cadangan</button>' +
     (connected ? '<button class="btn btn-ghost btn-small" data-act="drive-disconnect">Putuskan</button>' : '') + '</div>' +
-    '<p class="muted">Catatan: selama aplikasi masih mode <b>Testing</b> di Google Cloud, akun Google yang dipilih harus terdaftar sebagai <b>test user</b> — akun lain akan ditolak Google saat login.</p>' +
+    '<p class="muted">Ketuk <b>Pilih akun</b> untuk memilih akun Google di HP ini, seperti WhatsApp. Catatan: selama aplikasi masih mode <b>Testing</b> di Google Cloud, akun yang dipilih harus terdaftar sebagai <b>test user</b> — akun lain akan ditolak Google.</p>' +
     (syncStatusText ? '<p class="muted">' + esc(syncStatusText) + '</p>' : '');
   return '<h2 class="section">Pengaturan aplikasi</h2>' +
     '<div class="card"><div class="kv"><span>🎨 Tema</span><span class="seg">' +

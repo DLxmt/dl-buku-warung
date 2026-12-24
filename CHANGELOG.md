@@ -1,3 +1,6 @@
+## 0.4.0
+- Login Google jadi pemilih akun native ala WhatsApp (Google Identity Services): ketuk Pilih akun, dialog daftar akun Google di HP muncul; tidak lagi membuka browser yang kena Error 400. Token diperbarui diam-diam, pemilih akun hanya muncul saat Pilih/Ganti akun atau izin belum diberikan.
+
 ## 0.3.9
 - Versi aplikasi kini sinkron di semua tempat (Pengembang, Pembaruan, APK) + penjaga otomatis di CI yang menggagalkan build bila versi tidak sama.
 - Ukuran APK dioptimalkan: gambar splash dikonversi PNG ke WebP dan duplikat densitas dihapus (±1,12 MB → ±0,14 MB), resource bahasa dibatasi id/en, file META-INF usang dikecualikan dari paket.

@@ -15,3 +15,7 @@
 # AndroidX / splash / coordinator
 -keep class androidx.core.splashscreen.** { *; }
 -dontwarn androidx.**
+
+# Google Identity Services (pemilih akun native)
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.android.gms.**
