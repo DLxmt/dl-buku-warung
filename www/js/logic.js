@@ -40,7 +40,7 @@
     return /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : fallback;
   }
   function emptyState() {
-    return { version: 1, settings: { dailyTarget: 10000, pocketMeta: {}, customPockets: [], manualLists: [] }, transactions: [], bons: [], savings: [], stock: { rokokBatang: 0, rokokPerBungkus: 12, botolan: {} } };
+    return { version: 1, settings: { dailyTarget: 10000, pocketMeta: {}, customPockets: [], manualLists: [], rokokHarga: { jual: 0, beli: 0 }, botolanHarga: {} }, transactions: [], bons: [], savings: [], stock: { rokokBungkus: 0, rokokSatuanBungkus: true, botolan: {} } };
   }
   function normCustomPockets(raw) {
     var out = [], seen = {};
@@ -71,6 +71,10 @@
     if (!st.settings.pocketMeta) st.settings.pocketMeta = {};
     if (!Array.isArray(st.settings.customPockets)) st.settings.customPockets = [];
     if (!Array.isArray(st.settings.manualLists)) st.settings.manualLists = [];
+    if (!st.settings.rokokHarga || typeof st.settings.rokokHarga !== 'object') st.settings.rokokHarga = { jual: 0, beli: 0 };
+    st.settings.rokokHarga.jual = Math.max(0, num(st.settings.rokokHarga.jual));
+    st.settings.rokokHarga.beli = Math.max(0, num(st.settings.rokokHarga.beli));
+    if (!st.settings.botolanHarga || typeof st.settings.botolanHarga !== 'object') st.settings.botolanHarga = {};
     return st.settings;
   }
   function pocketMeta(st, id) {
@@ -258,13 +262,15 @@
     var isCustom = allowedCustom ? allowedCustom.indexOf(pocket) >= 0 : /^catatan-[a-z0-9-]+$/.test(pocket);
     if (!isBuiltin && !isCustom) return null;
     var amount = num(s.amount != null ? s.amount : (s.jumlah != null ? s.jumlah : s.nominal));
-    if (!amount) return null;
+    var type = String(s.type || s.jenis || 'masuk');
+    if (!amount && type !== 'titipan') return null; // titipan masuk: stok bertambah tanpa uang
     return {
-      id: String(s.id || uid()), pocket: pocket, type: String(s.type || s.jenis || 'masuk'),
+      id: String(s.id || uid()), pocket: pocket, type: type,
       amount: amount, date: validDate(s.date || s.tanggal), note: String(s.note || s.catatan || ''),
       name: String(s.name || s.nama || s.penitip || ''),
       bottles: Math.abs(num(s.bottles != null ? s.bottles : s.botol)),
-      batang: Math.abs(num(s.batang)), bungkus: Math.abs(num(s.bungkus))
+      batang: Math.abs(num(s.batang)), bungkus: Math.abs(num(s.bungkus)),
+      harga: Math.max(0, num(s.harga))
     };
   }
 
@@ -279,6 +285,10 @@
       st.settings.pocketMeta = normPocketMeta(src.settings && src.settings.pocketMeta);
       st.settings.customPockets = normCustomPockets(src.settings && src.settings.customPockets);
       st.settings.manualLists = normManualLists(src.settings && src.settings.manualLists);
+      var rh = (src.settings && src.settings.rokokHarga) || {};
+      st.settings.rokokHarga = { jual: Math.max(0, num(rh.jual)), beli: Math.max(0, num(rh.beli)) };
+      var bh = (src.settings && src.settings.botolanHarga) || {};
+      if (bh && typeof bh === 'object') Object.keys(bh).forEach(function (k) { var v = Math.max(0, num(bh[k])); if (v > 0) st.settings.botolanHarga[String(k)] = v; });
       var txs = src.transactions || src.kas || src.transaksi || [];
       var bons = src.bons || src.bon || src.daftarBon || [];
       var savs = src.savings || src.celengan || src.kantong || [];
@@ -286,8 +296,16 @@
       if (Array.isArray(bons)) st.bons = bons.map(normBon).filter(Boolean);
       if (Array.isArray(savs)) { var allowed = st.settings.customPockets.map(function (c) { return c.id; }); st.savings = savs.map(function (x) { return normSaving(x, allowed); }).filter(Boolean); }
       var stk = src.stock || src.stok || {};
-      st.stock.rokokBatang = Math.max(0, num(stk.rokokBatang != null ? stk.rokokBatang : stk.rokok));
-      var per = num(stk.rokokPerBungkus); if (per > 0) st.stock.rokokPerBungkus = per;
+      /* Migrasi sekali: stok lama bersatuan lama -> bungkus (dibagi isi per bungkus, dibulatkan).
+         Data baru sudah rokokBungkus + flag rokokSatuanBungkus, tidak dikonversi lagi. */
+      if (stk.rokokBungkus != null || stk.rokokSatuanBungkus) {
+        st.stock.rokokBungkus = Math.max(0, num(stk.rokokBungkus));
+      } else {
+        var lama = Math.max(0, num(stk.rokokBatang != null ? stk.rokokBatang : stk.rokok));
+        var per = num(stk.rokokPerBungkus) > 0 ? num(stk.rokokPerBungkus) : 12;
+        st.stock.rokokBungkus = lama > 0 ? Math.round(lama / per) : 0;
+      }
+      st.stock.rokokSatuanBungkus = true;
       var bot = stk.botolan || {};
       if (bot && typeof bot === 'object') Object.keys(bot).forEach(function (k) { st.stock.botolan[String(k)] = Math.max(0, num(bot[k])); });
     } catch (e) { return emptyState(); }
@@ -313,7 +331,10 @@
     addAll(out.transactions, inc.transactions);
     addAll(out.bons, inc.bons);
     addAll(out.savings, inc.savings);
-    if (!out.stock.rokokBatang && inc.stock.rokokBatang) out.stock.rokokBatang = inc.stock.rokokBatang;
+    if (!out.stock.rokokBungkus && inc.stock.rokokBungkus) out.stock.rokokBungkus = inc.stock.rokokBungkus;
+    if (!out.settings.rokokHarga.jual && inc.settings.rokokHarga.jual) out.settings.rokokHarga.jual = inc.settings.rokokHarga.jual;
+    if (!out.settings.rokokHarga.beli && inc.settings.rokokHarga.beli) out.settings.rokokHarga.beli = inc.settings.rokokHarga.beli;
+    Object.keys(inc.settings.botolanHarga).forEach(function (k) { if (!out.settings.botolanHarga[k]) out.settings.botolanHarga[k] = inc.settings.botolanHarga[k]; });
     Object.keys(inc.stock.botolan).forEach(function (k) { if (!(k in out.stock.botolan)) out.stock.botolan[k] = inc.stock.botolan[k]; });
     return out;
   }
@@ -337,13 +358,34 @@
     return out;
   }
   /* Stok: tidak pernah negatif; pengurangan berlebih dipotong di 0 + peringatan. */
-  function ensureStock(st) { if (!st.stock) st.stock = emptyState().stock; if (!st.stock.botolan) st.stock.botolan = {}; return st.stock; }
-  function adjustRokokStock(st, delta) {
-    var stk = ensureStock(st), want = stk.rokokBatang + num(delta);
-    stk.rokokBatang = Math.max(0, want);
-    return { stock: stk.rokokBatang, clamped: want < 0 };
+  function ensureStock(st) {
+    if (!st.stock) st.stock = emptyState().stock;
+    if (!st.stock.botolan) st.stock.botolan = {};
+    if (st.stock.rokokBungkus == null) { // state lama yang belum lewat normalize: konversi sekali
+      var lama = Math.max(0, num(st.stock.rokokBatang));
+      var per = num(st.stock.rokokPerBungkus) > 0 ? num(st.stock.rokokPerBungkus) : 12;
+      st.stock.rokokBungkus = lama > 0 ? Math.round(lama / per) : 0;
+    }
+    st.stock.rokokSatuanBungkus = true;
+    delete st.stock.rokokBatang; delete st.stock.rokokPerBungkus;
+    return st.stock;
   }
-  function setRokokStock(st, value) { ensureStock(st).rokokBatang = Math.max(0, num(value)); return st.stock.rokokBatang; }
+  function rokokStock(st) { return Math.max(0, num(ensureStock(st).rokokBungkus)); }
+  function adjustRokokStock(st, delta) {
+    var stk = ensureStock(st), want = stk.rokokBungkus + num(delta);
+    stk.rokokBungkus = Math.max(0, want);
+    return { stock: stk.rokokBungkus, clamped: want < 0 };
+  }
+  function setRokokStock(st, value) { ensureStock(st).rokokBungkus = Math.max(0, num(value)); return st.stock.rokokBungkus; }
+  function rokokHarga(st) { return ensureSettings(st).rokokHarga; }
+  function rokokTerjualHariIni(st, date) {
+    date = validDate(date);
+    var out = { bungkus: 0, total: 0 };
+    st.savings.forEach(function (s) {
+      if (s.pocket === 'rokok' && s.type === 'jual' && s.date === date) { out.bungkus += s.bungkus || 0; out.total += s.amount; }
+    });
+    return out;
+  }
   function botolanStockOf(st, name) { return Math.max(0, num(ensureStock(st).botolan[name])); }
   function botolanStockTotal(st) { var b = ensureStock(st).botolan; return Object.keys(b).reduce(function (s, k) { return s + Math.max(0, num(b[k])); }, 0); }
   function adjustBotolanStock(st, name, delta) {
@@ -401,55 +443,93 @@
     return streak;
   }
 
-  /* Uang Rokok: kantong terpisah. Kas hanya bergerak bila recordCash true. */
+  /* Uang Rokok: jual & beli per BUNGKUS. Kantong terpisah; kas hanya bergerak bila recordCash true.
+     Total boleh kosong bila bungkus x harga terisi (dihitung otomatis); harga terakhir diingat. */
   function rokokEntry(st, kind, amount, opts) {
     opts = opts || {};
+    var bungkus = Math.abs(num(opts.bungkus));
+    var harga = Math.max(0, num(opts.harga));
     var amt = Math.abs(num(amount));
-    if (!amt) return { ok: false, error: 'Jumlah harus lebih dari Rp0.' };
+    if (!amt && bungkus > 0 && harga > 0) amt = bungkus * harga;
+    if (!amt) return { ok: false, error: 'Jumlah harus lebih dari Rp0. Isi bungkus dan harga, atau totalnya.' };
     var date = validDate(opts.date);
     var stockWarn = '';
     if (kind === 'manual') {
       addSaving(st, { pocket: 'rokok', type: 'manual', amount: amt, date: date, note: opts.note || 'Tambah manual uang rokok' });
     } else if (kind === 'jual') {
-      if (num(opts.batang) > 0 && adjustRokokStock(st, -Math.abs(num(opts.batang))).clamped) stockWarn = 'Stok rokok kurang dari penjualan, stok dipotong jadi 0 batang.';
-      addSaving(st, { pocket: 'rokok', type: 'jual', amount: amt, date: date, note: opts.note || 'Penjualan rokok', batang: opts.batang });
+      if (harga > 0) rokokHarga(st).jual = harga;
+      if (bungkus > 0 && adjustRokokStock(st, -bungkus).clamped) stockWarn = 'Stok rokok kurang dari penjualan, stok dipotong jadi 0 bungkus.';
+      addSaving(st, { pocket: 'rokok', type: 'jual', amount: amt, date: date, note: opts.note || 'Penjualan rokok', bungkus: bungkus, harga: harga });
       if (opts.recordCash) addTx(st, { type: 'in', category: 'Penjualan lain', method: opts.method || 'Tunai', amount: amt, date: date, note: 'Penjualan rokok' });
     } else if (kind === 'stok') {
-      var perBungkus = num(opts.batangPerBungkus) > 0 ? num(opts.batangPerBungkus) : ensureStock(st).rokokPerBungkus;
-      ensureStock(st).rokokPerBungkus = perBungkus;
-      if (num(opts.bungkus) > 0) adjustRokokStock(st, Math.abs(num(opts.bungkus)) * perBungkus);
-      addSaving(st, { pocket: 'rokok', type: 'stok', amount: -amt, date: date, note: opts.note || 'Beli stok rokok', bungkus: opts.bungkus });
+      if (harga > 0) rokokHarga(st).beli = harga;
+      if (bungkus > 0) adjustRokokStock(st, bungkus);
+      addSaving(st, { pocket: 'rokok', type: 'stok', amount: -amt, date: date, note: opts.note || 'Beli stok rokok', bungkus: bungkus, harga: harga });
       if (opts.recordCash) addTx(st, { type: 'out', category: 'Bahan baku', method: opts.method || 'Tunai', amount: amt, date: date, note: 'Beli stok rokok' });
     } else if (kind === 'ambil') {
       if (amt > pocketBalance(st, 'rokok')) return { ok: false, error: 'Saldo Uang Rokok tidak cukup.' };
       addSaving(st, { pocket: 'rokok', type: 'ambil', amount: -amt, date: date, note: opts.note || 'Ambil uang rokok' });
     } else return { ok: false, error: 'Jenis catatan rokok tidak dikenal.' };
-    return { ok: true, balance: pocketBalance(st, 'rokok'), stock: ensureStock(st).rokokBatang, warning: stockWarn };
+    return { ok: true, balance: pocketBalance(st, 'rokok'), stock: rokokStock(st), warning: stockWarn };
   }
 
-  /* Celengan Botolan: uang penitip, tidak pernah masuk kas. */
+  /* Celengan Botolan: uang penitip, tidak pernah masuk kas.
+     Harga per botol diingat per penitip; total setoran otomatis botol x harga bila total kosong. */
+  function botolanPriceOf(st, name) { return Math.max(0, num(ensureSettings(st).botolanHarga[String(name || '').trim()])); }
+  function setBotolanPrice(st, name, harga) {
+    name = String(name || '').trim(); harga = Math.max(0, num(harga));
+    if (name && harga > 0) ensureSettings(st).botolanHarga[name] = harga;
+    return botolanPriceOf(st, name);
+  }
   function botolanOwed(st) {
     var map = {};
+    function slot(name) {
+      if (!map[name]) map[name] = { name: name, owed: 0, bottles: 0, titipan: 0, deposited: 0, handed: 0, harga: botolanPriceOf(st, name), lastHandedDate: '', lastHandedAmount: 0 };
+      return map[name];
+    }
     st.savings.filter(function (s) { return s.pocket === 'botolan'; }).forEach(function (s) {
-      var name = s.name || 'Tanpa nama';
-      if (!map[name]) map[name] = { name: name, owed: 0, bottles: 0, deposited: 0, handed: 0 };
-      map[name].owed += s.amount;
-      if (s.type === 'setoran' || s.type === 'manual') { map[name].bottles += s.bottles || 0; map[name].deposited += s.amount; }
-      if (s.type === 'serahkan') map[name].handed += -s.amount;
+      var p = slot(s.name || 'Tanpa nama');
+      p.owed += s.amount;
+      if (s.type === 'setoran' || s.type === 'manual') { p.bottles += s.bottles || 0; p.deposited += s.amount; }
+      if (s.type === 'titipan') p.titipan += s.bottles || 0;
+      if (s.type === 'serahkan') {
+        p.handed += -s.amount;
+        if (s.date >= p.lastHandedDate) { p.lastHandedDate = s.date; p.lastHandedAmount = -s.amount; }
+      }
     });
+    // Penitip yang baru punya stok/harga (belum ada uang) tetap tampil kartunya.
+    Object.keys(ensureStock(st).botolan).forEach(function (k) { slot(k); });
+    Object.keys(ensureSettings(st).botolanHarga).forEach(function (k) { slot(k); });
     return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return b.owed - a.owed; });
   }
   function botolanDeposit(st, name, amount, opts) {
     opts = opts || {};
+    name = String(name || '').trim();
+    if (!name) return { ok: false, error: 'Nama penitip wajib diisi.' };
+    var bottles = Math.abs(num(opts.bottles));
+    var harga = Math.max(0, num(opts.harga)) || botolanPriceOf(st, name);
     var amt = Math.abs(num(amount));
-    if (!String(name || '').trim()) return { ok: false, error: 'Nama penitip wajib diisi.' };
-    if (!amt) return { ok: false, error: 'Jumlah setoran harus lebih dari Rp0.' };
+    if (!amt && bottles > 0 && harga > 0) amt = bottles * harga;
+    if (!amt) return { ok: false, error: 'Jumlah setoran harus lebih dari Rp0. Isi botol terjual dan harga per botol, atau totalnya.' };
+    if (harga > 0) setBotolanPrice(st, name, harga);
     var type = opts.manual ? 'manual' : 'setoran';
-    addSaving(st, { pocket: 'botolan', type: type, amount: amt, date: validDate(opts.date), name: String(name).trim(), bottles: opts.bottles, note: opts.note || (opts.manual ? 'Tambah manual botolan' : 'Setoran minuman titipan') });
+    addSaving(st, { pocket: 'botolan', type: type, amount: amt, date: validDate(opts.date), name: name, bottles: bottles, harga: harga, note: opts.note || (opts.manual ? 'Tambah manual botolan' : 'Setoran minuman titipan') });
     var warn = '';
-    if (num(opts.bottles) > 0 && adjustBotolanStock(st, String(name).trim(), -Math.abs(num(opts.bottles))).clamped)
-      warn = 'Stok botolan ' + String(name).trim() + ' kurang dari botol terjual, stok dipotong jadi 0 botol.';
-    return { ok: true, stock: botolanStockOf(st, String(name).trim()), warning: warn };
+    if (bottles > 0 && adjustBotolanStock(st, name, -bottles).clamped)
+      warn = 'Stok botolan ' + name + ' kurang dari botol terjual, stok dipotong jadi 0 botol.';
+    return { ok: true, amount: amt, harga: harga, stock: botolanStockOf(st, name), warning: warn };
+  }
+  /* Titipan masuk: botol titipan bertambah, tanpa uang. */
+  function botolanTitipanMasuk(st, name, bottles, opts) {
+    opts = opts || {};
+    name = String(name || '').trim();
+    if (!name) return { ok: false, error: 'Nama penitip wajib diisi.' };
+    bottles = Math.abs(num(bottles));
+    if (!bottles) return { ok: false, error: 'Jumlah botol titipan harus lebih dari 0.' };
+    if (num(opts.harga) > 0) setBotolanPrice(st, name, opts.harga);
+    adjustBotolanStock(st, name, bottles);
+    addSaving(st, { pocket: 'botolan', type: 'titipan', amount: 0, date: validDate(opts.date), name: name, bottles: bottles, harga: botolanPriceOf(st, name), note: opts.note || 'Titipan minuman masuk' });
+    return { ok: true, stock: botolanStockOf(st, name) };
   }
   function botolanHandOver(st, name, amount, opts) {
     opts = opts || {};
@@ -521,14 +601,14 @@
   return {
     STORAGE_KEY: STORAGE_KEY, CATEGORIES_IN: CATEGORIES_IN, CATEGORIES_OUT: CATEGORIES_OUT, METHODS: METHODS, SHIFTS: SHIFTS, SHIFT_LABELS: SHIFT_LABELS,
     shiftForHour: shiftForHour, shiftNow: shiftNow, normShift: normShift, salesByShift: salesByShift,
-    adjustRokokStock: adjustRokokStock, setRokokStock: setRokokStock, botolanStockOf: botolanStockOf,
+    adjustRokokStock: adjustRokokStock, setRokokStock: setRokokStock, rokokStock: rokokStock, rokokHarga: rokokHarga, rokokTerjualHariIni: rokokTerjualHariIni, botolanStockOf: botolanStockOf,
     botolanStockTotal: botolanStockTotal, adjustBotolanStock: adjustBotolanStock, setBotolanStock: setBotolanStock,
     uid: uid, num: num, todayStr: todayStr, emptyState: emptyState, normalizeState: normalizeState, mergeState: mergeState,
     cashBalance: cashBalance, addTx: addTx, bonRemaining: bonRemaining, bonStatus: bonStatus, totalUnpaid: totalUnpaid,
     payBon: payBon, pocketBalance: pocketBalance, addSaving: addSaving, nabungHariIni: nabungHariIni,
     POCKET_DEFS: POCKET_DEFS, pocketMeta: pocketMeta, allPockets: allPockets, addCustomPocket: addCustomPocket,
     renamePocket: renamePocket, deleteCustomPocket: deleteCustomPocket, customEntry: customEntry,
-    dailyStreak: dailyStreak, rokokEntry: rokokEntry, botolanOwed: botolanOwed, botolanDeposit: botolanDeposit,
+    dailyStreak: dailyStreak, rokokEntry: rokokEntry, botolanOwed: botolanOwed, botolanDeposit: botolanDeposit, botolanPriceOf: botolanPriceOf, setBotolanPrice: setBotolanPrice, botolanTitipanMasuk: botolanTitipanMasuk,
     botolanHandOver: botolanHandOver, txToCsv: txToCsv, csvToTx: csvToTx, importCsvTx: importCsvTx, monthSummary: monthSummary,
     normManualLists: normManualLists, manualListOf: manualListOf, addManualList: addManualList, renameManualList: renameManualList,
     deleteManualList: deleteManualList, addManualColumn: addManualColumn, renameManualColumn: renameManualColumn,

@@ -1,4 +1,4 @@
-package com.bukuwarung;
+package com.dl.bukuwarung;
 
 import com.getcapacitor.BridgeActivity;
 

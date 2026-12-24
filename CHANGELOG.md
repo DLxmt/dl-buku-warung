@@ -1,5 +1,14 @@
 # Catatan Perubahan
 
+## 0.3.5 — 24 Desember 2026
+
+- 🚬 **Uang Rokok kini per bungkus, bukan satuan lama**: stok tampil "Stok rokok: 19 bungkus" (+1/−1/Atur dalam bungkus). Stok lama otomatis dikonversi sekali ke bungkus (mis. 228 ÷ 12 = 19 bungkus), termasuk dari cadangan lama yang diimpor/digabung.
+- 🧮 Formulir **Penjualan rokok**: jumlah bungkus + harga jual per bungkus (harga terakhir diingat) → total otomatis, tetap bisa diubah manual; stok berkurang per bungkus; pilihan catat ke kas tetap ada. **Beli stok** sama: bungkus + harga beli per bungkus (diingat) → total otomatis, stok bertambah.
+- 📊 Kartu rokok ringkas: terjual hari ini (bungkus + Rp), harga jual/modal, **untung ±Rp/bungkus** bila keduanya diketahui, chip peringatan **stok menipis** (≤3 bungkus) / **stok habis**.
+- 🍾 **Celengan Botolan dilengkapi**: harga per botol diingat per penitip; setoran = botol terjual × harga (total otomatis, bisa diubah), stok botol penitip berkurang. Tombol **＋ Titipan masuk** per penitip menambah stok botol tanpa uang (bisa sekalian atur harga).
+- 👤 Kartu penitip ringkas: stok botol, harga/botol, terjual total, terkumpul, **harus diserahkan**, terakhir diserahkan (tanggal + jumlah), peringatan stok habis; tombol Serahkan/Setoran/Titipan masuk/Atur stok. Riwayat penyerahan tampil di riwayat botolan.
+- 📊 Laporan menambah baris stok rokok (bungkus) & stok botolan. Semua harga/stok ikut cadangan & sinkron; tambah manual, edit nama/chip warna, dan mata sembunyi saldo tetap bekerja.
+
 ## 0.3.4 — 24 Desember 2026
 
 - ☁️ **Kartu Cadangan gaya WhatsApp** di tab Data: status "Catatan Anda dicadangkan" / "Catatan belum dicadangkan ke Google Drive", "Cadangan terakhir: waktu · ukuran file", tombol **Cadangkan Sekarang** (bila belum terhubung, mulai login dulu).

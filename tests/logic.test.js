@@ -56,7 +56,7 @@ check('nabung harian dua kali di hari sama tidak dobel', () => {
 check('uang rokok: switch kas mati tidak mengubah saldo kas', () => {
   const st = L.emptyState();
   L.addTx(st, { type: 'in', category: 'Penjualan kopi', amount: 50000, date: '2026-12-24' });
-  L.rokokEntry(st, 'jual', 85000, { batang: 34, recordCash: false, date: '2026-12-24' });
+  L.rokokEntry(st, 'jual', 85000, { bungkus: 5, recordCash: false, date: '2026-12-24' });
   assert.strictEqual(L.pocketBalance(st, 'rokok'), 85000);
   assert.strictEqual(L.cashBalance(st), 50000);
   L.rokokEntry(st, 'stok', 30000, { bungkus: 2, recordCash: false, date: '2026-12-24' });
@@ -132,22 +132,65 @@ check('hasil penjualan per shift + data lama tanpa shift', () => {
   const by = L.salesByShift(st, '2026-12-24');
   assert.strictEqual(by.pagi.total, 10000); assert.strictEqual(by.malam.total, 20000); assert.strictEqual(by.sore.total, 0);
   assert.strictEqual(L.totalUnpaid(st), 10000, 'bon lama tetap terbaca');
-  assert.strictEqual(st.stock.rokokBatang, 0, 'stok default untuk data lama');
+  assert.strictEqual(st.stock.rokokBungkus, 0, 'stok default untuk data lama');
 });
 
 // Stok rokok & botolan
-check('stok rokok: beli bungkus nambah, jual batang ngurang, tidak minus', () => {
+check('stok rokok per bungkus: beli nambah, jual ngurang, total otomatis, harga diingat, tidak minus', () => {
   const st = L.emptyState();
-  L.rokokEntry(st, 'stok', 30000, { bungkus: 2, batangPerBungkus: 12, date: '2026-12-24' });
-  assert.strictEqual(st.stock.rokokBatang, 24);
-  const r = L.rokokEntry(st, 'jual', 10000, { batang: 5, date: '2026-12-24' });
-  assert.strictEqual(r.stock, 19);
-  const over = L.rokokEntry(st, 'jual', 10000, { batang: 99, date: '2026-12-24' });
+  const beli = L.rokokEntry(st, 'stok', 0, { bungkus: 2, harga: 15000, date: '2026-12-24' });
+  assert.strictEqual(beli.stock, 2);
+  assert.strictEqual(L.pocketBalance(st, 'rokok'), -30000, 'total otomatis 2 x 15.000');
+  assert.strictEqual(L.rokokHarga(st).beli, 15000, 'harga beli diingat');
+  const r = L.rokokEntry(st, 'jual', 0, { bungkus: 1, harga: 17000, date: '2026-12-24' });
+  assert.strictEqual(r.stock, 1);
+  assert.strictEqual(L.pocketBalance(st, 'rokok'), -13000, 'total otomatis 1 x 17.000');
+  assert.strictEqual(L.rokokHarga(st).jual, 17000, 'harga jual diingat');
+  assert.deepStrictEqual(L.rokokTerjualHariIni(st, '2026-12-24'), { bungkus: 1, total: 17000 });
+  const over = L.rokokEntry(st, 'jual', 10000, { bungkus: 99, date: '2026-12-24' });
   assert.strictEqual(over.stock, 0); assert.ok(over.warning, 'peringatan stok kurang');
   assert.strictEqual(L.adjustRokokStock(st, -1).clamped, true);
-  L.setRokokStock(st, 7); assert.strictEqual(st.stock.rokokBatang, 7);
+  L.setRokokStock(st, 7); assert.strictEqual(L.rokokStock(st), 7);
   const manual = L.rokokEntry(st, 'manual', 15000, { date: '2026-12-24' });
   assert.strictEqual(manual.ok, true);
+  const round = L.normalizeState(JSON.parse(JSON.stringify(st)));
+  assert.strictEqual(L.rokokStock(round), 7, 'stok bungkus ikut cadangan, tidak dikonversi lagi');
+  assert.strictEqual(L.rokokHarga(round).jual, 17000, 'harga ikut cadangan');
+});
+check('migrasi stok lama satuan lama -> bungkus sekali saja', () => {
+  const lama = L.normalizeState({ stock: { rokokBatang: 228, rokokPerBungkus: 12, botolan: {} } });
+  assert.strictEqual(L.rokokStock(lama), 19, '228 / 12 = 19 bungkus');
+  const lagi = L.normalizeState(JSON.parse(JSON.stringify(lama)));
+  assert.strictEqual(L.rokokStock(lagi), 19, 'migrasi tidak jalan dua kali');
+  const bulat = L.normalizeState({ stock: { rokokBatang: 230, rokokPerBungkus: 12 } });
+  assert.strictEqual(L.rokokStock(bulat), 19, 'dibulatkan');
+  const kosong = L.normalizeState({ stock: { rokokBatang: 0, rokokPerBungkus: 12 } });
+  assert.strictEqual(L.rokokStock(kosong), 0);
+  const gabung = L.mergeState(L.emptyState(), { stock: { rokokBatang: 228, rokokPerBungkus: 12 } });
+  assert.strictEqual(L.rokokStock(gabung), 19, 'cadangan lama yang digabung ikut termigrasi');
+});
+check('botolan: harga per botol diingat, total otomatis, titipan masuk tanpa uang', () => {
+  const st = L.emptyState();
+  const t = L.botolanTitipanMasuk(st, 'Pak Haji', 20, { harga: 3000, date: '2026-12-24' });
+  assert.strictEqual(t.stock, 20);
+  assert.strictEqual(L.pocketBalance(st, 'botolan'), 0, 'titipan masuk tanpa uang');
+  assert.strictEqual(L.botolanPriceOf(st, 'Pak Haji'), 3000);
+  assert.strictEqual(L.botolanOwed(st)[0].name, 'Pak Haji', 'penitip baru tampil walau belum ada uang');
+  const d = L.botolanDeposit(st, 'Pak Haji', 0, { bottles: 6, date: '2026-12-24' });
+  assert.strictEqual(d.amount, 18000, 'total otomatis 6 x 3.000 dari harga tersimpan');
+  assert.strictEqual(d.stock, 14, 'stok berkurang botol terjual');
+  const serah = L.botolanHandOver(st, 'Pak Haji', null, { date: '2026-12-25' });
+  assert.strictEqual(serah.handed, 18000);
+  const owed = L.botolanOwed(st)[0];
+  assert.strictEqual(owed.owed, 0);
+  assert.strictEqual(owed.bottles, 6, 'terjual total');
+  assert.strictEqual(owed.lastHandedDate, '2026-12-25', 'riwayat penyerahan terakhir');
+  assert.strictEqual(owed.lastHandedAmount, 18000);
+  const round = L.normalizeState(JSON.parse(JSON.stringify(st)));
+  assert.strictEqual(L.botolanPriceOf(round, 'Pak Haji'), 3000, 'harga botol ikut cadangan');
+  assert.strictEqual(L.botolanStockOf(round, 'Pak Haji'), 14);
+  assert.strictEqual(round.savings.filter(x => x.type === 'titipan').length, 1, 'titipan ikut cadangan');
+  assert.strictEqual(L.cashBalance(round), 0, 'tidak menyentuh kas');
 });
 check('stok botolan per penitip + manual + tidak minus', () => {
   const st = L.emptyState();

@@ -1,7 +1,7 @@
 /* Konfigurasi Buku Warung.
  *
  * GOOGLE_OAUTH_CLIENT_ID: isi dengan OAuth Client ID tipe "Android" dari
- * Google Cloud Console (package com.bukuwarung + SHA-1 sertifikat debug
+ * Google Cloud Console (package com.dl.bukuwarung + SHA-1 sertifikat debug
  * project ini). Panduan lengkap ada di README bagian
  * "Sinkron otomatis Google Drive".
  *

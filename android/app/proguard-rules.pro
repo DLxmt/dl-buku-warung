@@ -2,7 +2,7 @@
 # Capacitor menjembatani JS <-> Java lewat refleksi/annotation, jadi kelas
 # plugin dan bridge tidak boleh diobfuscate/dibuang.
 -keep class com.getcapacitor.** { *; }
--keep class com.bukuwarung.** { *; }
+-keep class com.dl.bukuwarung.** { *; }
 -keepattributes *Annotation*
 -keepattributes Signature
 -keepattributes InnerClasses

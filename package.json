@@ -1,6 +1,6 @@
 {
   "name": "dl-buku-warung",
-  "version": "0.3.4",
+  "version": "0.3.6",
   "private": true,
   "description": "Buku Warung - catatan keluar masuk, bon, dan celengan warung kopi",
   "scripts": {
