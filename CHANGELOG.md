@@ -1,3 +1,6 @@
+## 0.4.1
+- Kategori uang keluar ditambah Wifi dan Belanja.
+
 ## 0.4.0
 - Login Google jadi pemilih akun native ala WhatsApp (Google Identity Services): ketuk Pilih akun, dialog daftar akun Google di HP muncul; tidak lagi membuka browser yang kena Error 400. Token diperbarui diam-diam, pemilih akun hanya muncul saat Pilih/Ganti akun atau izin belum diberikan.
 

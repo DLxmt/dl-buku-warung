@@ -6,7 +6,7 @@
   'use strict';
   var STORAGE_KEY = 'dl-buku-warung:v1';
   var CATEGORIES_IN = ['Penjualan kopi', 'Penjualan lain', 'Pembayaran bon', 'Lain-lain'];
-  var CATEGORIES_OUT = ['Beli biji kopi', 'Bahan baku', 'Sewa', 'Listrik/air', 'Transport', 'Gaji', 'Lain-lain'];
+  var CATEGORIES_OUT = ['Beli biji kopi', 'Bahan baku', 'Sewa', 'Listrik/air', 'Transport', 'Gaji', 'Wifi', 'Belanja', 'Lain-lain'];
   var METHODS = ['Tunai', 'QRIS', 'Transfer'];
   var SHIFTS = ['pagi', 'sore', 'malam'];
   var SHIFT_LABELS = { pagi: '🌅 Pagi', sore: '🌇 Sore', malam: '🌙 Malam' };

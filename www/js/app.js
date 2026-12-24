@@ -1,6 +1,6 @@
 'use strict';
 var L = window.KasLogic;
-var APP_VERSION = '0.4.0';
+var APP_VERSION = '0.4.1';
 var state = load();
 var tab = 'beranda';
 var kasFilter = { q: '', type: 'semua', month: L.todayStr().slice(0, 7) };
@@ -419,7 +419,7 @@ function toast(msg) {
   var t = document.getElementById('toast'); t.textContent = msg; t.hidden = false;
   clearTimeout(t._h); t._h = setTimeout(function () { t.hidden = true; }, 3200);
 }
-var CAT_COLORS = { 'Penjualan kopi': '#b45309', 'Penjualan lain': '#16a34a', 'Pembayaran bon': '#ea580c', 'Beli biji kopi': '#7c2d12', 'Bahan baku': '#d97706', 'Sewa': '#2563eb', 'Listrik/air': '#eab308', 'Transport': '#0d9488', 'Gaji': '#9333ea', 'Lain-lain': '#78716c' };
+var CAT_COLORS = { 'Penjualan kopi': '#b45309', 'Penjualan lain': '#16a34a', 'Pembayaran bon': '#ea580c', 'Beli biji kopi': '#7c2d12', 'Bahan baku': '#d97706', 'Sewa': '#2563eb', 'Listrik/air': '#eab308', 'Transport': '#0d9488', 'Gaji': '#9333ea', 'Wifi': '#0284c7', 'Belanja': '#db2777', 'Lain-lain': '#78716c' };
 var AV_COLORS = ['#ea580c', '#16a34a', '#2563eb', '#9333ea', '#db2777', '#0d9488', '#d97706', '#dc2626'];
 function avColor(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return AV_COLORS[h % AV_COLORS.length]; }
 function initial(name) { return esc((String(name || '?').trim()[0] || '?').toUpperCase()); }
