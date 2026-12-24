@@ -98,4 +98,23 @@ check('CSV kas ekspor lalu impor kembali', () => {
   assert.strictEqual(back.filter(t => t.type === 'in')[0].note, 'kopi, susu');
 });
 
+// Keputusan sinkron Google Drive (murni, tanpa jaringan)
+const S = require('../www/js/sync.js');
+check('sinkron: belum ada file Drive -> upload', () => {
+  assert.strictEqual(S.decideSync({ localUpdatedAt: '2026-12-24T02:00:00Z', lastSyncedUpdatedAt: '', remoteUpdatedAt: '', hasRemote: false }), 'upload');
+});
+check('sinkron: Drive lebih baru, lokal diam -> download', () => {
+  assert.strictEqual(S.decideSync({ localUpdatedAt: '2026-12-24T02:00:00Z', lastSyncedUpdatedAt: '2026-12-24T02:00:00Z', remoteUpdatedAt: '2026-12-24T03:00:00Z', hasRemote: true }), 'download');
+});
+check('sinkron: lokal berubah, Drive diam -> upload', () => {
+  assert.strictEqual(S.decideSync({ localUpdatedAt: '2026-12-24T04:00:00Z', lastSyncedUpdatedAt: '2026-12-24T02:00:00Z', remoteUpdatedAt: '2026-12-24T02:00:00Z', hasRemote: true }), 'upload');
+});
+check('sinkron: tidak ada perubahan -> none', () => {
+  assert.strictEqual(S.decideSync({ localUpdatedAt: '2026-12-24T02:00:00Z', lastSyncedUpdatedAt: '2026-12-24T02:00:00Z', remoteUpdatedAt: '2026-12-24T02:00:00Z', hasRemote: true }), 'none');
+});
+check('sinkron: konflik, yang lebih baru menang', () => {
+  assert.strictEqual(S.decideSync({ localUpdatedAt: '2026-12-24T05:00:00Z', lastSyncedUpdatedAt: '2026-12-24T02:00:00Z', remoteUpdatedAt: '2026-12-24T03:00:00Z', hasRemote: true }), 'conflict-local');
+  assert.strictEqual(S.decideSync({ localUpdatedAt: '2026-12-24T03:00:00Z', lastSyncedUpdatedAt: '2026-12-24T02:00:00Z', remoteUpdatedAt: '2026-12-24T05:00:00Z', hasRemote: true }), 'conflict-remote');
+});
+
 console.log('\nSemua ' + passed + ' tes logika lulus.');

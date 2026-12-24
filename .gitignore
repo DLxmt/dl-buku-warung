@@ -5,4 +5,6 @@ android/build/
 android/local.properties
 *.keystore
 *.jks
+# Pengecualian satu-satunya: keystore DEBUG publik project ini (SHA-1 stabil untuk OAuth)
+!android/app/debug.keystore
 .DS_Store

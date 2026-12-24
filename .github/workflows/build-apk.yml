@@ -27,11 +27,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Siapkan Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Pasang platform Android 35
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Instal dependensi
         run: npm ci
@@ -47,11 +47,11 @@ jobs:
         run: ./gradlew assembleDebug
 
       - name: Beri nama APK yang jelas
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Buku-Warung-0.1.0-debug.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Buku-Warung-0.2.0-debug.apk
 
       - name: Unggah APK sebagai artifact
         uses: actions/upload-artifact@v4
         with:
           name: buku-warung-debug-apk
-          path: Buku-Warung-0.1.0-debug.apk
+          path: Buku-Warung-0.2.0-debug.apk
           if-no-files-found: error

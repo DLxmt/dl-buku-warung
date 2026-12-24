@@ -1,6 +1,6 @@
 'use strict';
 var L = window.KasLogic;
-var APP_VERSION = '0.1.0';
+var APP_VERSION = '0.2.0';
 var state = load();
 var tab = 'beranda';
 var kasFilter = { q: '', type: 'semua', month: L.todayStr().slice(0, 7) };
@@ -8,13 +8,238 @@ var bonFilter = { q: '', status: 'belum' };
 var reportMonth = L.todayStr().slice(0, 7);
 var sheetSubmit = null;
 
+/* ---------- Sinkron otomatis Google Drive ---------- */
+var SYNC_META_KEY = 'dl-buku-warung:sync-meta:v1';
+var SYNC_BACKUP_KEY = 'dl-buku-warung:pre-sync-backup';
+var SYNC_FILE_NAME = 'buku-warung-sync.json';
+var syncMeta = loadSyncMeta();
+var syncBusy = false;
+var syncTimer = null;
+var syncStatusText = '';
+
+function loadSyncMeta() {
+  var base = { enabled: true, email: '', refreshToken: '', accessToken: '', accessExpiresAt: 0, fileId: '', localUpdatedAt: '', lastSyncedUpdatedAt: '', lastSyncAt: '', deviceId: '' };
+  try {
+    var raw = JSON.parse(localStorage.getItem(SYNC_META_KEY) || 'null');
+    if (raw && typeof raw === 'object') for (var k in base) if (raw[k] !== undefined) base[k] = raw[k];
+  } catch (e) {}
+  if (!base.deviceId) base.deviceId = 'hp-' + Math.random().toString(36).slice(2, 10);
+  return base;
+}
+function saveSyncMeta() { try { localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta)); } catch (e) {} }
+function oauthClientId() {
+  var c = window.BukuWarungConfig || {};
+  return String(c.GOOGLE_OAUTH_CLIENT_ID || '').trim();
+}
+function syncConfigured() { return !!oauthClientId(); }
+function syncConnected() { return !!(syncMeta.refreshToken || syncMeta.accessToken); }
+function oauthPlugin() {
+  var cap = window.Capacitor;
+  return cap && cap.Plugins ? cap.Plugins.GenericOAuth2 : null;
+}
+function scheduleAutoSync() {
+  if (!syncMeta.enabled || !syncConnected() || !syncConfigured()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(function () { syncNow('otomatis'); }, 3000);
+}
+function parseTokenResponse(resp) {
+  var out = { accessToken: resp && resp.access_token ? resp.access_token : '', refreshToken: '', expiresIn: 3600 };
+  try {
+    var raw = resp && resp.access_token_response;
+    var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (parsed) {
+      if (parsed.access_token) out.accessToken = parsed.access_token;
+      if (parsed.refresh_token) out.refreshToken = parsed.refresh_token;
+      if (parsed.expires_in) out.expiresIn = Number(parsed.expires_in) || 3600;
+    }
+  } catch (e) {}
+  if (resp && resp.refresh_token) out.refreshToken = resp.refresh_token;
+  return out;
+}
+function storeTokens(tok) {
+  if (tok.accessToken) {
+    syncMeta.accessToken = tok.accessToken;
+    syncMeta.accessExpiresAt = Date.now() + Math.max(60, tok.expiresIn - 60) * 1000;
+  }
+  if (tok.refreshToken) syncMeta.refreshToken = tok.refreshToken;
+  saveSyncMeta();
+}
+async function refreshAccessToken() {
+  if (!syncMeta.refreshToken) throw new Error('TOKEN_KEDALUWARSA');
+  var plugin = oauthPlugin();
+  if (plugin && plugin.refreshToken) {
+    var resp = await plugin.refreshToken({
+      appId: oauthClientId(),
+      accessTokenEndpoint: 'https://oauth2.googleapis.com/token',
+      refreshToken: syncMeta.refreshToken,
+      scope: 'https://www.googleapis.com/auth/drive.appdata openid email'
+    });
+    var tok = parseTokenResponse(resp);
+    if (!tok.accessToken) throw new Error('TOKEN_KEDALUWARSA');
+    storeTokens(tok);
+    return;
+  }
+  var body = new URLSearchParams({ client_id: oauthClientId(), grant_type: 'refresh_token', refresh_token: syncMeta.refreshToken });
+  var r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() });
+  if (!r.ok) throw new Error('TOKEN_KEDALUWARSA');
+  var data = await r.json();
+  storeTokens({ accessToken: data.access_token, refreshToken: data.refresh_token || '', expiresIn: data.expires_in || 3600 });
+}
+async function ensureAccessToken() {
+  if (syncMeta.accessToken && Date.now() < syncMeta.accessExpiresAt) return;
+  await refreshAccessToken();
+}
+async function driveFetch(url, options, retried) {
+  await ensureAccessToken();
+  options = options || {};
+  options.headers = Object.assign({}, options.headers || {}, { Authorization: 'Bearer ' + syncMeta.accessToken });
+  var r;
+  try { r = await fetch(url, options); }
+  catch (e) { throw new Error('OFFLINE'); }
+  if (r.status === 401 && !retried) {
+    syncMeta.accessExpiresAt = 0; saveSyncMeta();
+    await refreshAccessToken();
+    return driveFetch(url, options, true);
+  }
+  if (!r.ok) throw new Error('DRIVE_' + r.status);
+  return r;
+}
+async function findSyncFile() {
+  var q = encodeURIComponent("name='" + SYNC_FILE_NAME + "' and trashed=false");
+  var r = await driveFetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=' + q + '&fields=files(id,name,modifiedTime)');
+  var data = await r.json();
+  return data.files && data.files.length ? data.files[0] : null;
+}
+function syncPayload(updatedAt) {
+  return JSON.stringify({ app: 'Buku Warung', version: APP_VERSION, updatedAt: updatedAt, deviceId: syncMeta.deviceId, data: state });
+}
+async function uploadSyncFile(existingId, updatedAt) {
+  var body = syncPayload(updatedAt);
+  if (existingId) {
+    await driveFetch('https://www.googleapis.com/upload/drive/v3/files/' + existingId + '?uploadType=media', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: body });
+    return existingId;
+  }
+  var boundary = 'buku-warung-' + Date.now();
+  var multipart = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify({ name: SYNC_FILE_NAME, parents: ['appDataFolder'] }) +
+    '\r\n--' + boundary + '\r\nContent-Type: application/json\r\n\r\n' + body + '\r\n--' + boundary + '--';
+  var r = await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body: multipart });
+  var data = await r.json();
+  return data.id || '';
+}
+function applyRemoteState(remote, updatedAt) {
+  try { localStorage.setItem(SYNC_BACKUP_KEY, JSON.stringify({ savedAt: new Date().toISOString(), data: state })); } catch (e) {}
+  state = L.normalizeState(remote);
+  syncMeta.localUpdatedAt = updatedAt;
+  save({ fromSync: true });
+  render();
+}
+function syncErrorText(e) {
+  var code = String(e && e.message || e || '');
+  if (code === 'OFFLINE') return 'Tidak ada koneksi internet. Sinkron akan dicoba lagi saat online.';
+  if (code === 'TOKEN_KEDALUWARSA') return 'Sesi Google kedaluwarsa. Hubungkan ulang Google Drive di tab Data.';
+  if (code.indexOf('DRIVE_403') === 0) return 'Google Drive menolak akses (403). Periksa izin Drive API dan akun Google yang terhubung.';
+  if (code.indexOf('DRIVE_') === 0) return 'Google Drive mengembalikan error ' + code.slice(6) + '. Coba lagi nanti.';
+  return 'Sinkron gagal: ' + code;
+}
+async function syncNow(reason) {
+  if (syncBusy) return;
+  if (!syncConfigured()) { syncStatusText = 'Sinkron otomatis belum dikonfigurasi (Client ID kosong).'; if (reason === 'manual') toast(syncStatusText); return; }
+  if (!syncConnected()) { syncStatusText = 'Belum terhubung ke Google Drive.'; if (reason === 'manual') toast(syncStatusText); return; }
+  if (reason === 'otomatis' && !syncMeta.enabled) return;
+  syncBusy = true;
+  try {
+    var file = await findSyncFile();
+    var remote = null, remoteUpdatedAt = '';
+    if (file) {
+      var r = await driveFetch('https://www.googleapis.com/drive/v3/files/' + file.id + '?alt=media');
+      remote = await r.json();
+      remoteUpdatedAt = remote && remote.updatedAt ? remote.updatedAt : '';
+    }
+    var action = window.BukuWarungSync.decideSync({
+      localUpdatedAt: syncMeta.localUpdatedAt,
+      lastSyncedUpdatedAt: syncMeta.lastSyncedUpdatedAt,
+      remoteUpdatedAt: remoteUpdatedAt,
+      hasRemote: !!file
+    });
+    if (action === 'upload' || action === 'conflict-local') {
+      var upAt = syncMeta.localUpdatedAt || new Date().toISOString();
+      syncMeta.fileId = await uploadSyncFile(file ? file.id : '', upAt);
+      syncMeta.lastSyncedUpdatedAt = upAt;
+      if (action === 'conflict-local') toast('Konflik sinkron: data di HP ini lebih baru, jadi versi HP ini yang disimpan ke Drive.');
+    } else if (action === 'download' || action === 'conflict-remote') {
+      applyRemoteState(remote, remoteUpdatedAt);
+      syncMeta.fileId = file.id;
+      syncMeta.lastSyncedUpdatedAt = remoteUpdatedAt;
+      toast(action === 'conflict-remote'
+        ? 'Konflik sinkron: data di Drive lebih baru, jadi versi Drive yang dipakai. Salinan data lama tersimpan di perangkat.'
+        : 'Data terbaru dari Google Drive sudah diterapkan.');
+    } else if (file) {
+      syncMeta.fileId = file.id;
+    }
+    syncMeta.lastSyncAt = new Date().toISOString();
+    syncStatusText = 'Sinkron terakhir ' + new Date(syncMeta.lastSyncAt).toLocaleString('id-ID') + '.';
+    saveSyncMeta();
+    if (reason === 'manual') { toast('Sinkron Google Drive selesai.'); if (tab === 'data') render(); }
+  } catch (e) {
+    syncStatusText = syncErrorText(e);
+    if (reason === 'manual' || String(e && e.message) === 'TOKEN_KEDALUWARSA') toast(syncStatusText);
+    if (tab === 'data' && reason === 'manual') render();
+  } finally {
+    syncBusy = false;
+  }
+}
+async function connectDrive() {
+  if (!syncConfigured()) { toast('Sinkron otomatis belum dikonfigurasi: isi GOOGLE_OAUTH_CLIENT_ID di www/js/config.js dulu (panduan di README).'); return; }
+  var plugin = oauthPlugin();
+  if (!plugin) { toast('Login Google hanya bisa dari aplikasi Android Buku Warung, bukan dari browser.'); return; }
+  try {
+    var resp = await plugin.authenticate({
+      authorizationBaseUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+      accessTokenEndpoint: 'https://oauth2.googleapis.com/token',
+      scope: 'https://www.googleapis.com/auth/drive.appdata openid email',
+      resourceUrl: 'https://www.googleapis.com/oauth2/v3/userinfo',
+      pkceEnabled: true,
+      additionalParameters: { access_type: 'offline', prompt: 'consent' },
+      android: { appId: oauthClientId(), responseType: 'code', redirectUrl: 'com.bukuwarung:/' }
+    });
+    var tok = parseTokenResponse(resp);
+    if (!tok.accessToken) { toast('Login Google tidak mengembalikan token. Coba lagi.'); return; }
+    storeTokens(tok);
+    if (resp && resp.email) syncMeta.email = resp.email;
+    syncMeta.enabled = true;
+    saveSyncMeta();
+    toast('Terhubung ke Google Drive' + (syncMeta.email ? ' (' + syncMeta.email + ')' : '') + '.');
+    if (tab === 'data') render();
+    syncNow('manual');
+  } catch (e) {
+    var code = String(e && e.message || e || '');
+    toast(code.indexOf('USER_CANCELLED') >= 0 ? 'Login Google dibatalkan.' : 'Login Google gagal: ' + code);
+  }
+}
+function disconnectDrive() {
+  if (!confirm('Putuskan hubungan Google Drive? Data di HP dan di Drive tidak dihapus, sinkron otomatis berhenti.')) return;
+  syncMeta.email = ''; syncMeta.refreshToken = ''; syncMeta.accessToken = ''; syncMeta.accessExpiresAt = 0; syncMeta.fileId = '';
+  syncStatusText = 'Hubungan Google Drive diputus.';
+  saveSyncMeta();
+  render();
+  toast(syncStatusText);
+}
+
 function load() {
   try {
     var raw = localStorage.getItem(L.STORAGE_KEY) || localStorage.getItem('dl-kas-warung-kopi:v1');
     return L.normalizeState(raw ? JSON.parse(raw) : null);
   } catch (e) { return L.emptyState(); }
 }
-function save() { try { localStorage.setItem(L.STORAGE_KEY, JSON.stringify(state)); } catch (e) { toast('Penyimpanan penuh, ekspor cadangan sekarang.'); } }
+function save(opts) {
+  try { localStorage.setItem(L.STORAGE_KEY, JSON.stringify(state)); } catch (e) { toast('Penyimpanan penuh, ekspor cadangan sekarang.'); }
+  if (!opts || !opts.fromSync) {
+    syncMeta.localUpdatedAt = new Date().toISOString();
+    saveSyncMeta();
+    scheduleAutoSync();
+  }
+}
 function rp(n) { return (n < 0 ? '-Rp' : 'Rp') + Math.abs(Math.round(n)).toLocaleString('id-ID'); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function fmtDate(s) {
@@ -233,7 +458,32 @@ function viewLaporan() {
 
 /* ---------- Data & Pengembang ---------- */
 function viewData() {
-  return '<h2 class="section">Cadangan & pindah data</h2>' +
+  var lastBackup = '';
+  try { lastBackup = localStorage.getItem('dl-buku-warung:last-drive-backup') || ''; } catch (e) {}
+  var syncHtml;
+  if (!syncConfigured()) {
+    syncHtml = '<p class="muted"><b>Sinkron otomatis belum dikonfigurasi.</b> Isi GOOGLE_OAUTH_CLIENT_ID di www/js/config.js (panduan Google Cloud Console ada di README). Backup/restore manual di bawah tetap bisa dipakai.</p>';
+  } else if (!syncConnected()) {
+    syncHtml = '<p class="muted">Hubungkan akun Google sekali, sesudah itu catatan tersinkron otomatis ke folder khusus aplikasi di Google Drive setiap ada perubahan.</p>' +
+      '<div class="actions"><button class="btn btn-blue btn-small" data-act="drive-connect">🔗 Hubungkan Google Drive</button></div>';
+  } else {
+    syncHtml = '<div class="kv"><span>Status</span><b>Terhubung' + (syncMeta.email ? ' · ' + esc(syncMeta.email) : '') + '</b></div>' +
+      '<label class="switchrow"><input type="checkbox" id="syncToggle"' + (syncMeta.enabled ? ' checked' : '') + '><span>Sinkron otomatis<small>Upload otomatis ±3 detik sesudah data berubah; cek versi Drive saat aplikasi dibuka dan saat kembali online.</small></span></label>' +
+      '<div class="actions"><button class="btn btn-blue btn-small" data-act="drive-sync-now">🔄 Sinkron sekarang</button>' +
+      '<button class="btn btn-ghost btn-small" data-act="drive-disconnect">Putuskan</button></div>' +
+      (syncMeta.lastSyncAt ? '<div class="kv"><span>Sinkron terakhir</span><b>' + esc(new Date(syncMeta.lastSyncAt).toLocaleString('id-ID')) + '</b></div>' : '<p class="muted">Belum pernah sinkron dari perangkat ini.</p>');
+  }
+  if (syncStatusText) syncHtml += '<p class="muted">' + esc(syncStatusText) + '</p>';
+  return '<h2 class="section">Google Drive</h2>' +
+    '<div class="card"><h3 style="margin:0 0 8px">Sinkron otomatis</h3>' + syncHtml + '</div>' +
+    '<div class="card"><h3 style="margin:0 0 8px">Backup & restore manual</h3>' +
+    '<p class="muted">Backup semua catatan ke Google Drive, atau restore dari file backup di Drive. Tanpa login tambahan — memakai aplikasi Google Drive yang sudah ada di HP ini.</p>' +
+    '<div class="actions"><button class="btn btn-blue btn-small" data-act="drive-backup">☁️ Backup ke Google Drive</button>' +
+    '<button class="btn btn-teal btn-small" data-act="drive-restore">☁️ Restore dari Google Drive</button></div>' +
+    '<p class="muted">Backup: pilih <b>Drive</b> di menu bagikan yang muncul, lalu simpan. Restore: pilih file backup Buku Warung dari Drive; data sekarang diganti isi file itu setelah kamu konfirmasi.</p>' +
+    (lastBackup ? '<div class="kv"><span>Backup Drive terakhir</span><b>' + esc(lastBackup) + '</b></div>' : '<p class="muted">Belum pernah backup ke Drive dari perangkat ini.</p>') +
+    '<input type="file" id="fileDriveRestore" accept=".json,application/json" hidden></div>' +
+    '<h2 class="section">Cadangan & pindah data</h2>' +
     '<div class="card"><p class="muted">Ekspor cadangan JSON berisi semua catatan: kas, bon, Celengan Harian, Uang Rokok, Celengan Botolan, dan target harian. Simpan file ini baik-baik — ini satu-satunya cadangan datamu.</p>' +
     '<div class="actions"><button class="btn btn-blue btn-small" data-act="export-json">⬇️ Ekspor cadangan JSON</button>' +
     '<button class="btn btn-teal btn-small" data-act="export-csv">⬇️ Ekspor CSV kas</button></div>' +
@@ -346,7 +596,7 @@ function downloadBlob(filename, text, mime) {
   document.body.appendChild(a); a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
 }
-async function exportFile(filename, text, mime) {
+async function exportFile(filename, text, mime, onDone) {
   var cap = window.Capacitor;
   try {
     if (cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.Filesystem) {
@@ -356,14 +606,17 @@ async function exportFile(filename, text, mime) {
       if (cap.Plugins.Share) {
         await cap.Plugins.Share.share({ title: filename, files: [uri.uri] });
         toast('File ' + filename + ' siap dibagikan/disimpan.');
+        if (onDone) onDone();
         return;
       }
       toast('Tersimpan di Dokumen: ' + filename);
+      if (onDone) onDone();
       return;
     }
   } catch (e) { /* jatuh ke unduhan browser */ }
   downloadBlob(filename, text, mime);
   toast('Mengunduh ' + filename);
+  if (onDone) onDone();
 }
 function readFile(input, cb) {
   var file = input.files && input.files[0];
@@ -474,6 +727,17 @@ document.addEventListener('click', function (ev) {
   else if (act === 'import-json-merge') document.getElementById('fileJsonMerge').click();
   else if (act === 'import-json-replace') document.getElementById('fileJsonReplace').click();
   else if (act === 'import-csv') document.getElementById('fileCsv').click();
+  else if (act === 'drive-backup') {
+    var drivePayload = { app: 'Buku Warung', version: APP_VERSION, backupType: 'google-drive', exportedAt: new Date().toISOString(), data: state };
+    exportFile('buku-warung-backup-drive-' + L.todayStr() + '.json', JSON.stringify(drivePayload, null, 2), 'application/json', function () {
+      try { localStorage.setItem('dl-buku-warung:last-drive-backup', new Date().toLocaleString('id-ID')); } catch (e) {}
+      render();
+    });
+  }
+  else if (act === 'drive-restore') document.getElementById('fileDriveRestore').click();
+  else if (act === 'drive-connect') connectDrive();
+  else if (act === 'drive-sync-now') syncNow('manual');
+  else if (act === 'drive-disconnect') disconnectDrive();
 });
 
 document.addEventListener('input', function (ev) {
@@ -481,6 +745,11 @@ document.addEventListener('input', function (ev) {
   if (ev.target.id === 'bonQ') { bonFilter.q = ev.target.value; var p2 = ev.target.selectionStart; render(); var n2 = document.getElementById('bonQ'); n2.focus(); n2.setSelectionRange(p2, p2); }
 });
 document.addEventListener('change', function (ev) {
+  if (ev.target.id === 'syncToggle') {
+    syncMeta.enabled = !!ev.target.checked; saveSyncMeta();
+    toast(syncMeta.enabled ? 'Sinkron otomatis menyala.' : 'Sinkron otomatis dimatikan.');
+    if (syncMeta.enabled) syncNow('otomatis');
+  }
   if (ev.target.id === 'kasMonth') { kasFilter.month = ev.target.value; render(); }
   if (ev.target.id === 'reportMonth') { reportMonth = ev.target.value || L.todayStr().slice(0, 7); render(); }
   if (ev.target.id === 'fileJsonMerge') readFile(ev.target, function (text) {
@@ -494,6 +763,15 @@ document.addEventListener('change', function (ev) {
       state = imported; save(); render(); toast('Data diganti dari file cadangan.');
     } catch (e) { toast('File JSON tidak terbaca. Data lama tetap aman.'); }
   });
+  if (ev.target.id === 'fileDriveRestore') readFile(ev.target, function (text) {
+    try {
+      var parsed = JSON.parse(text);
+      var importedDrive = L.normalizeState(parsed);
+      var ringkas = importedDrive.transactions.length + ' transaksi, ' + importedDrive.bons.length + ' bon, ' + importedDrive.savings.length + ' catatan kantong';
+      if (!confirm('Restore dari Google Drive? Data sekarang diganti isi file backup (' + ringkas + '). Data sekarang akan hilang.')) return;
+      state = importedDrive; save(); render(); toast('Restore dari Google Drive selesai: ' + ringkas + '.');
+    } catch (e) { toast('File backup Drive tidak terbaca. Data lama tetap aman.'); }
+  });
   if (ev.target.id === 'fileCsv') readFile(ev.target, function (text) {
     var txs = L.csvToTx(text);
     if (!txs.length) { toast('Tidak ada transaksi terbaca dari CSV itu.'); return; }
@@ -506,6 +784,8 @@ document.getElementById('sheetForm').addEventListener('submit', function (ev) {
   if (sheetSubmit) sheetSubmit();
 });
 
+window.addEventListener('online', function () { syncNow('otomatis'); });
 try { render(); } catch (e) {
   document.getElementById('view').innerHTML = '<div class="empty">Aplikasi gagal membuka data tersimpan.<br><button class="btn btn-orange" onclick="localStorage.removeItem(\'' + L.STORAGE_KEY + '\');location.reload()">Mulai dari kosong</button></div>';
 }
+syncNow('otomatis');
