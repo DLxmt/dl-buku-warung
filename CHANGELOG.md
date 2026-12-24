@@ -1,3 +1,7 @@
+## 0.3.7
+- Navigator bawah tidak lagi menutupi nav bar HP/konten di skala 70–135%: latar solid, jarak aman bawah diperbesar, ruang konten bawah ditambah.
+- Background toast chip jadi biru muda.
+
 # Catatan Perubahan
 
 ## 0.3.6 — 24 Desember 2026
