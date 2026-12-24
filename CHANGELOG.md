@@ -1,3 +1,6 @@
+## 0.4.3
+- Perbaiki tipe grantedScopes plugin GoogleAuth (List<String>).
+
 ## 0.4.2
 - Perbaiki import PluginMethod plugin GoogleAuth (build 0.4.1 gagal compile).
 

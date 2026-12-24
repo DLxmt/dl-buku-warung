@@ -116,9 +116,9 @@ public class GoogleAuthPlugin extends Plugin {
         ret.put("accessToken", token);
         StringBuilder scopes = new StringBuilder();
         if (result.getGrantedScopes() != null) {
-            for (Scope scope : result.getGrantedScopes()) {
+            for (String scope : result.getGrantedScopes()) {
                 if (scopes.length() > 0) scopes.append(' ');
-                scopes.append(scope.getScopeUri());
+                scopes.append(scope);
             }
         }
         ret.put("grantedScopes", scopes.toString());
