@@ -1,6 +1,6 @@
 'use strict';
 var L = window.KasLogic;
-var APP_VERSION = '0.3.1';
+var APP_VERSION = '0.3.2';
 var state = load();
 var tab = 'beranda';
 var kasFilter = { q: '', type: 'semua', month: L.todayStr().slice(0, 7) };
@@ -10,12 +10,13 @@ var sheetSubmit = null;
 
 /* ---------- Pengaturan tampilan: skala & tema ---------- */
 var UI_KEY = 'dl-buku-warung:ui:v1';
-var uiSettings = { scale: 100, theme: 'terang' };
+var uiSettings = { scale: 100, theme: 'terang', hide: false };
 try {
   var uiRaw = JSON.parse(localStorage.getItem(UI_KEY) || 'null');
   if (uiRaw && typeof uiRaw === 'object') {
     if (uiRaw.scale) uiSettings.scale = Math.min(150, Math.max(70, Number(uiRaw.scale) || 100));
     if (uiRaw.theme === 'gelap' || uiRaw.theme === 'terang') uiSettings.theme = uiRaw.theme;
+    uiSettings.hide = !!uiRaw.hide;
   }
 } catch (e) {}
 function saveUiSettings() { try { localStorage.setItem(UI_KEY, JSON.stringify(uiSettings)); } catch (e) {} }
@@ -23,6 +24,7 @@ function applyUiSettings() {
   var dark = uiSettings.theme === 'gelap';
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   document.documentElement.style.zoom = String(uiSettings.scale / 100);
+  document.documentElement.style.setProperty('--ui-scale', String(uiSettings.scale / 100));
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', dark ? '#0b1220' : '#ffffff');
   var cap = window.Capacitor;
@@ -268,7 +270,8 @@ function save(opts) {
     scheduleAutoSync();
   }
 }
-function rp(n) { return (n < 0 ? '-Rp' : 'Rp') + Math.abs(Math.round(n)).toLocaleString('id-ID'); }
+function rpReal(n) { return (n < 0 ? '-Rp' : 'Rp') + Math.abs(Math.round(n)).toLocaleString('id-ID'); }
+function rp(n) { return uiSettings.hide ? (n < 0 ? '-Rp' : 'Rp') + '••••••' : rpReal(n); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
 /* ---------- Nama & chip warna catatan (kantong) ---------- */
@@ -282,7 +285,7 @@ function chipLabel(id) {
 }
 function pocketHead(id, hint) {
   var m = pMeta(id);
-  return '<div class="row pocket-head"><span style="font-size:24px">' + m.icon + '</span><div class="grow">' + chipLabel(id) +
+  return '<div class="row pocket-head">' + (m.icon ? '<span class="pocket-ic">' + m.icon + '</span>' : '') + '<div class="grow">' + chipLabel(id) +
     (hint ? '<span class="muted pocket-hint">' + hint + '</span>' : '') + '</div>' +
     '<b class="amt" style="color:' + m.color + '">' + rp(L.pocketBalance(state, id)) + '</b>' +
     '<button class="mini-btn" data-act="pocket-edit" data-id="' + id + '" aria-label="Edit nama dan warna ' + esc(m.name) + '">✏️</button>' +
@@ -331,8 +334,11 @@ function renderNav() {
       (t[0] === 'bon' && unpaid ? '<span class="navbadge">' + unpaid + '</span>' : '') + '</button>';
   }).join('');
 }
-function render() {
+function render(keepScroll) {
+  var y = window.scrollY || 0;
   document.getElementById('topBalance').textContent = rp(L.cashBalance(state));
+  var eye = document.getElementById('eyeBtn');
+  if (eye) { eye.textContent = uiSettings.hide ? '🙈' : '👁️'; eye.setAttribute('aria-label', uiSettings.hide ? 'Tampilkan saldo' : 'Sembunyikan saldo'); }
   document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   renderNav();
   var v = document.getElementById('view');
@@ -342,7 +348,7 @@ function render() {
   else if (tab === 'celengan') v.innerHTML = viewCelengan();
   else if (tab === 'laporan') v.innerHTML = viewLaporan();
   else v.innerHTML = viewData();
-  window.scrollTo(0, 0);
+  window.scrollTo(0, keepScroll ? y : 0);
 }
 
 /* ---------- Beranda ---------- */
@@ -366,8 +372,10 @@ function viewBeranda() {
     pocketCard('p-bon', '🧾', 'Bon belum lunas', rp(L.totalUnpaid(state)), 'bon') +
     ['harian', 'rokok', 'botolan'].concat(state.settings.customPockets.map(function (c) { return c.id; })).map(function (pid) {
       var m = pMeta(pid);
-      var label = m.name + (pid === 'botolan' ? ' (uang penitip)' : '') + (pid === 'harian' && streak ? ' · 🔥' + streak + ' hari' : '');
-      return pocketCard('', m.icon, label, rp(L.pocketBalance(state, pid)), 'celengan', m.color);
+      var suffix = (pid === 'botolan' ? 'uang penitip' : '') + (pid === 'harian' && streak ? '🔥 ' + streak + ' hari' : '');
+      return '<button class="pocket" style="background:' + m.color + '14;border-color:' + m.color + '55" data-tab="celengan">' +
+        chipLabel(pid) + (suffix ? '<small>' + esc(suffix) + '</small>' : '') +
+        '<strong style="color:' + m.color + '">' + rp(L.pocketBalance(state, pid)) + '</strong></button>';
     }).join('') +
   '</div>' +
   (sudahNabung
@@ -382,11 +390,11 @@ function pocketCard(cls, ic, label, value, goto, color) {
   return '<button class="pocket ' + cls + '"' + style + ' data-tab="' + goto + '"><span class="ic">' + ic + '</span><small>' + esc(label) + '</small><strong' + vstyle + '>' + value + '</strong></button>';
 }
 function txCard(t) {
-  return '<div class="card"><div class="row"><span class="dot" style="background:' + (CAT_COLORS[t.category] || '#78716c') + '"></span>' +
+  return '<div class="card tx-compact"><div class="row"><span class="dot" style="background:' + (CAT_COLORS[t.category] || '#78716c') + '"></span>' +
     '<div class="grow"><b>' + esc(t.category) + '</b><span class="muted">' + fmtDate(t.date) + ' · ' + L.SHIFT_LABELS[L.normShift(t)] + ' · ' + esc(t.method) + (t.note ? ' · ' + esc(t.note) : '') + '</span></div>' +
     '<span class="amt ' + t.type + '">' + (t.type === 'in' ? '+' : '−') + rp(t.amount) + '</span></div>' +
-    '<div class="actions"><button class="btn btn-ghost btn-small" data-act="tx-edit" data-id="' + t.id + '">✏️ Edit</button>' +
-    '<button class="btn btn-ghost btn-small" data-act="tx-del" data-id="' + t.id + '">🗑️ Hapus</button></div></div>';
+    '<div class="tx-acts"><button class="mini-btn" data-act="tx-edit" data-id="' + t.id + '" aria-label="Edit">✏️</button>' +
+    '<button class="mini-btn" data-act="tx-del" data-id="' + t.id + '" aria-label="Hapus">🗑️</button></div></div>';
 }
 
 /* ---------- Hasil penjualan per waktu (pagi/sore/malam) ---------- */
@@ -494,7 +502,7 @@ function viewBon() {
     if (bonFilter.status === 'lunas' && L.bonRemaining(b) > 0) return false;
     return !bonFilter.q || b.name.toLowerCase().indexOf(bonFilter.q.toLowerCase()) >= 0;
   });
-  return '<section class="hero" style="background:linear-gradient(140deg,#dbeafe,#eff6ff);color:#0f172a;box-shadow:none;border:1px solid #bfdbfe"><small>Total bon belum lunas</small>' +
+  return '<section class="hero hero-bon"><small>Total bon belum lunas</small>' +
     '<div class="big">' + rp(L.totalUnpaid(state)) + '</div><small>' + state.bons.filter(function (b) { return L.bonRemaining(b) > 0; }).length + ' pelanggan masih punya sisa bon</small></section>' +
     '<button class="btn btn-orange" style="width:100%;margin:14px 0" data-act="bon-new">＋ Catat Bon Baru</button>' +
     '<div class="searchbar"><input id="bonQ" type="search" placeholder="🔎 Cari nama pelanggan…" value="' + esc(bonFilter.q) + '"></div>' +
@@ -551,7 +559,7 @@ function viewCelengan() {
 
   '<section class="card pocket-compact" style="border-top:5px solid ' + pMeta('rokok').color + '">' +
     pocketHead('rokok', 'Kantong terpisah dari kas warung') +
-    stockRow('🚬 Stok rokok', state.stock.rokokBatang + ' batang', '± ' + (state.stock.rokokBatang / state.stock.rokokPerBungkus).toFixed(1).replace('.', ',') + ' bungkus (isi ' + state.stock.rokokPerBungkus + '/bungkus)', 'rokok-stock') +
+    stockRow('Stok rokok', state.stock.rokokBatang + ' batang', '± ' + (state.stock.rokokBatang / state.stock.rokokPerBungkus).toFixed(1).replace('.', ',') + ' bungkus (isi ' + state.stock.rokokPerBungkus + '/bungkus)', 'rokok-stock') +
     '<div class="actions actions-sm"><button class="btn btn-purple btn-small" data-act="rokok-jual">＋ Penjualan</button>' +
     '<button class="btn btn-pink btn-small" data-act="rokok-stok">－ Beli stok</button>' +
     '<button class="btn btn-ghost btn-small" data-act="rokok-manual">＋ Manual</button>' +
@@ -559,7 +567,7 @@ function viewCelengan() {
 
   '<section class="card pocket-compact" style="border-top:5px solid ' + pMeta('botolan').color + '">' +
     pocketHead('botolan', 'Setoran penitip minuman — bukan uang kas') +
-    stockRow('🍾 Stok botolan', L.botolanStockTotal(state) + ' botol', 'total semua penitip', 'botolan-stock') +
+    stockRow('Stok botolan', L.botolanStockTotal(state) + ' botol', 'total semua penitip', 'botolan-stock') +
     '<div class="actions actions-sm"><button class="btn btn-teal btn-small" data-act="botolan-setor">＋ Setoran penitip</button>' +
     '<button class="btn btn-ghost btn-small" data-act="botolan-manual">＋ Manual</button></div>' +
     (penitip.length ? penitip.map(function (p) {
@@ -567,13 +575,70 @@ function viewCelengan() {
         '<div class="grow"><b>' + esc(p.name) + '</b><span class="muted">' + p.bottles + ' botol terjual · stok ' + L.botolanStockOf(state, p.name) + ' · terkumpul ' + rp(p.deposited) + ' · diserahkan ' + rp(p.handed) + '</span></div>' +
         '<b style="color:' + (p.owed > 0 ? 'var(--red)' : 'var(--green)') + '">' + rp(p.owed) + '</b></div>' +
         '<div class="actions actions-sm">' + (p.owed > 0 ? '<button class="btn btn-teal btn-small" data-act="botolan-serah" data-name="' + esc(p.name) + '">🤝 Serahkan</button>' : '<span class="muted">✅ Sudah lunas diserahkan.</span>') +
-        '<button class="btn btn-ghost btn-small" data-act="botolan-stock-name" data-name="' + esc(p.name) + '">🍾 Atur stok</button></div></div>';
+        '<button class="btn btn-ghost btn-small" data-act="botolan-stock-name" data-name="' + esc(p.name) + '">Atur stok</button></div></div>';
     }).join('') : '<p class="muted hist-none">Belum ada penitip minuman tercatat.</p>') +
     savingHistory('botolan') + '</section>' +
 
   customHtml +
-  '<button class="btn btn-blue" style="width:100%;margin:14px 0" data-act="pocket-new">＋ Tambah catatan sendiri</button>' +
-  '<p class="muted" style="text-align:center">Catatan sendiri: nama bebas + chip label warna pilihanmu, saldo terpisah dari kas.</p>';
+  '<button class="btn btn-blue" style="width:100%;margin:12px 0" data-act="pocket-new">＋ Tambah catatan sendiri</button>' +
+  manualListsHtml();
+}
+
+function manualChip(l) {
+  return '<span class="label-chip" style="background:' + l.color + '22;color:' + l.color + ';border-color:' + l.color + '66"><span class="label-dot" style="background:' + l.color + '"></span>' + esc(l.name) + '</span>';
+}
+function manualListsHtml() {
+  var lists = state.settings.manualLists || [];
+  var html = '<h2 class="section">📋 Daftar manual</h2>';
+  if (!lists.length) html += '<p class="muted">Buat daftar sendiri, kolomnya kamu tentukan sendiri. Mis. daftar stok, titipan, atau belanja: Nama | Jumlah | Keterangan.</p>';
+  html += lists.map(function (l) {
+    var head = l.columns.map(function (c, i) {
+      return '<th><span class="ml-colname">' + esc(c) + '</span><button class="mini-btn mini-xs" data-act="ml-col-edit" data-id="' + l.id + '" data-idx="' + i + '" aria-label="Ganti nama kolom ' + esc(c) + '">✏️</button>' +
+        '<button class="mini-btn mini-xs" data-act="ml-col-del" data-id="' + l.id + '" data-idx="' + i + '" aria-label="Hapus kolom ' + esc(c) + '">✕</button></th>';
+    }).join('') + '<th class="ml-act"></th>';
+    var body = l.rows.map(function (r, ri) {
+      return '<tr>' + r.map(function (cell) { return '<td>' + esc(cell) + '</td>'; }).join('') +
+        '<td class="ml-act"><button class="mini-btn" data-act="ml-row-edit" data-id="' + l.id + '" data-idx="' + ri + '" aria-label="Edit baris">✏️</button>' +
+        '<button class="mini-btn" data-act="ml-row-del" data-id="' + l.id + '" data-idx="' + ri + '" aria-label="Hapus baris">🗑️</button></td></tr>';
+    }).join('');
+    return '<section class="card pocket-compact" style="border-top:5px solid ' + l.color + '">' +
+      '<div class="row pocket-head"><div class="grow">' + manualChip(l) +
+      '<span class="muted pocket-hint">' + l.rows.length + ' baris · ' + l.columns.length + ' kolom</span></div>' +
+      '<button class="mini-btn" data-act="ml-edit" data-id="' + l.id + '" aria-label="Edit nama dan warna daftar">✏️</button>' +
+      '<button class="mini-btn" data-act="ml-delete" data-id="' + l.id + '" aria-label="Hapus daftar">🗑️</button></div>' +
+      '<div class="ml-wrap"><table class="ml-table"><thead><tr>' + head + '</tr></thead><tbody>' +
+      (body || '<tr><td colspan="' + (l.columns.length + 1) + '" class="muted">Belum ada baris. Ketuk ＋ Baris untuk mengisi manual.</td></tr>') +
+      '</tbody></table></div>' +
+      '<div class="actions actions-sm"><button class="btn btn-small" style="background:' + l.color + ';color:#fff" data-act="ml-row-new" data-id="' + l.id + '">＋ Baris</button>' +
+      '<button class="btn btn-ghost btn-small" data-act="ml-col-new" data-id="' + l.id + '">＋ Kolom</button></div></section>';
+  }).join('');
+  html += '<button class="btn btn-blue" style="width:100%;margin:12px 0" data-act="ml-new">＋ Buat daftar manual</button>';
+  return html;
+}
+function manualListForm(existing) {
+  openSheet(existing ? 'Edit nama & warna daftar' : 'Buat daftar manual',
+    fText('name', 'Nama daftar', existing && existing.name, 'mis. Daftar Stok', true) +
+    (existing ? '' : fText('columns', 'Kolom (pisahkan koma)', 'Nama, Jumlah, Keterangan', 'Nama, Jumlah, Keterangan') +
+      '<p class="muted">Kolom bisa ditambah, diganti nama, atau dihapus kapan saja. Maksimal 8 kolom.</p>') +
+    swatchPicker(existing ? existing.color : '#2563eb'),
+    function () {
+      var d = formData();
+      var r = existing ? L.renameManualList(state, existing.id, d.name, d.color)
+        : L.addManualList(state, d.name, d.color, String(d.columns || '').split(','));
+      if (!r.ok) { toast(r.error); return; }
+      done(existing ? 'Daftar jadi “' + d.name + '”.' : 'Daftar “' + d.name + '” dibuat. Ketuk ＋ Baris untuk mengisi.');
+    });
+}
+function manualRowForm(list, idx) {
+  var row = idx != null ? list.rows[idx] : null;
+  openSheet((row ? 'Edit baris — ' : 'Tambah baris — ') + list.name,
+    list.columns.map(function (c, i) { return fText('c' + i, c, row && row[i], 'isi ' + c.toLowerCase()); }).join(''),
+    function () {
+      var d = formData(), cells = list.columns.map(function (_, i) { return d['c' + i] || ''; });
+      var r = row ? L.editManualRow(state, list.id, idx, cells) : L.addManualRow(state, list.id, cells);
+      if (!r.ok) { toast(r.error); return; }
+      done(row ? 'Baris diperbarui.' : 'Baris ditambahkan ke ' + list.name + '.');
+    });
 }
 
 /* ---------- Laporan ---------- */
@@ -613,7 +678,7 @@ function viewLaporan() {
     '<div class="kv"><span style="color:#dc2626;font-weight:700">🧾 Bon belum lunas</span><b style="color:#dc2626">' + rp(L.totalUnpaid(state)) + '</b></div>' +
     ['harian', 'rokok', 'botolan'].concat(state.settings.customPockets.map(function (c) { return c.id; })).map(function (pid) {
       var m = pMeta(pid);
-      return '<div class="kv"><span>' + m.icon + ' ' + chipLabel(pid) + (pid === 'botolan' ? ' <small class="muted">(uang penitip)</small>' : '') + '</span><b style="color:' + m.color + '">' + rp(L.pocketBalance(state, pid)) + '</b></div>';
+      return '<div class="kv"><span>' + chipLabel(pid) + (pid === 'botolan' ? ' <small class="muted">(uang penitip)</small>' : '') + '</span><b style="color:' + m.color + '">' + rp(L.pocketBalance(state, pid)) + '</b></div>';
     }).join('') +
     '<p class="muted">Kantong di atas tidak dicampur ke saldo kas warung.</p></div>';
 }
@@ -720,7 +785,7 @@ function fmtRibuan(v) {
 function fAmount(name, label, value) {
   return '<label class="f">' + label + '</label><input name="' + name + '" class="amt-input" type="text" inputmode="numeric" autocomplete="off" required value="' + (value ? fmtRibuan(value) : '') + '" placeholder="0">' +
     '<div class="quick-amts">' + [5000, 10000, 20000, 50000, 100000].map(function (a) {
-      return '<button type="button" data-quick="' + a + '" data-target="' + name + '">' + rp(a) + '</button>';
+      return '<button type="button" data-quick="' + a + '" data-target="' + name + '">' + rpReal(a) + '</button>';
     }).join('') + '</div>';
 }
 function fText(name, label, value, ph, required) {
@@ -745,7 +810,7 @@ function formData() {
   fd.forEach(function (v, k) { out[k] = v; });
   return out;
 }
-function done(msg) { save(); closeSheet(); render(); toast(msg); }
+function done(msg) { save(); closeSheet(); render(true); toast(msg); }
 
 function txForm(type, existing) {
   var cats = type === 'in' ? L.CATEGORIES_IN : L.CATEGORIES_OUT;
@@ -757,6 +822,7 @@ function txForm(type, existing) {
     fDate('date', existing && existing.date) + fText('note', 'Catatan', existing && existing.note, 'boleh kosong'),
     function () {
       var d = formData();
+      if (!Math.abs(L.num(d.amount))) { toast('Jumlah harus lebih dari Rp0.'); return; }
       if (existing) { Object.assign(existing, { amount: Math.abs(L.num(d.amount)), category: d.category, method: d.method, date: d.date, shift: d.shift, note: d.note }); }
       else L.addTx(state, { type: type, amount: d.amount, category: d.category, method: d.method, date: d.date, shift: d.shift, note: d.note });
       done(type === 'in' ? 'Uang masuk tercatat.' : 'Uang keluar tercatat.');
@@ -770,6 +836,7 @@ function bonForm(existing) {
     fDate('date', existing && existing.date) + fText('note', 'Catatan', existing && existing.note, 'boleh kosong'),
     function () {
       var d = formData();
+      if (!Math.abs(L.num(d.total))) { toast('Total bon harus lebih dari Rp0.'); return; }
       if (existing) {
         existing.name = d.name; existing.detail = d.detail; existing.total = Math.abs(L.num(d.total));
         existing.date = d.date; existing.note = d.note;
@@ -871,13 +938,58 @@ document.addEventListener('click', function (ev) {
   var bon = state.bons.filter(function (b) { return b.id === id; })[0];
   var tx = state.transactions.filter(function (t) { return t.id === id; })[0];
 
-  if (act === 'tx-new') txForm(el.getAttribute('data-type'));
+  if (act === 'toggle-hide') { uiSettings.hide = !uiSettings.hide; saveUiSettings(); render(true); toast(uiSettings.hide ? 'Saldo disembunyikan 🙈' : 'Saldo ditampilkan 👁️'); }
+  else if (act === 'ml-new') manualListForm(null);
+  else if (act === 'ml-edit') { var mlE = L.manualListOf(state, id); if (mlE) manualListForm(mlE); }
+  else if (act === 'ml-delete') {
+    var mlD = L.manualListOf(state, id);
+    if (mlD && confirm('Hapus daftar “' + mlD.name + '” beserta ' + mlD.rows.length + ' barisnya?')) {
+      var mlDr = L.deleteManualList(state, id);
+      if (!mlDr.ok) { toast(mlDr.error); return; }
+      save(); render(true); toast('Daftar “' + mlD.name + '” dihapus.');
+    }
+  }
+  else if (act === 'ml-col-new') {
+    var mlC = L.manualListOf(state, id);
+    if (mlC) openSheet('Tambah kolom — ' + mlC.name, fText('name', 'Nama kolom baru', '', 'mis. Harga', true), function () {
+      var r = L.addManualColumn(state, id, formData().name);
+      if (!r.ok) { toast(r.error); return; }
+      done('Kolom ditambahkan, baris lama menyesuaikan.');
+    });
+  }
+  else if (act === 'ml-col-edit') {
+    var mlCE = L.manualListOf(state, id), ci = Number(el.getAttribute('data-idx'));
+    if (mlCE) openSheet('Ganti nama kolom', fText('name', 'Nama kolom', mlCE.columns[ci], '', true), function () {
+      var r = L.renameManualColumn(state, id, ci, formData().name);
+      if (!r.ok) { toast(r.error); return; }
+      done('Nama kolom diganti.');
+    });
+  }
+  else if (act === 'ml-col-del') {
+    var mlCD = L.manualListOf(state, id), cdi = Number(el.getAttribute('data-idx'));
+    if (mlCD && confirm('Hapus kolom “' + mlCD.columns[cdi] + '” beserta isinya di semua baris?')) {
+      var mlCDr = L.deleteManualColumn(state, id, cdi);
+      if (!mlCDr.ok) { toast(mlCDr.error); return; }
+      save(); render(true); toast('Kolom dihapus.');
+    }
+  }
+  else if (act === 'ml-row-new') { var mlR = L.manualListOf(state, id); if (mlR) manualRowForm(mlR, null); }
+  else if (act === 'ml-row-edit') { var mlRE = L.manualListOf(state, id); if (mlRE) manualRowForm(mlRE, Number(el.getAttribute('data-idx'))); }
+  else if (act === 'ml-row-del') {
+    var mlRD = L.manualListOf(state, id), rdi = Number(el.getAttribute('data-idx'));
+    if (mlRD && confirm('Hapus baris ini dari ' + mlRD.name + '?')) {
+      var mlRDr = L.deleteManualRow(state, id, rdi);
+      if (!mlRDr.ok) { toast(mlRDr.error); return; }
+      save(); render(true); toast('Baris dihapus.');
+    }
+  }
+  else if (act === 'tx-new') txForm(el.getAttribute('data-type'));
   else if (act === 'tx-edit' && tx) txForm(tx.type, tx);
   else if (act === 'tx-del' && tx && confirm('Hapus transaksi ' + tx.category + ' ' + rp(tx.amount) + '?')) {
     state.transactions = state.transactions.filter(function (t) { return t.id !== id; }); save(); render(); toast('Transaksi dihapus.');
   }
-  else if (act === 'kas-filter') { kasFilter.type = el.getAttribute('data-v'); render(); }
-  else if (act === 'bon-filter') { bonFilter.status = el.getAttribute('data-v'); render(); }
+  else if (act === 'kas-filter') { kasFilter.type = el.getAttribute('data-v'); render(true); }
+  else if (act === 'bon-filter') { bonFilter.status = el.getAttribute('data-v'); render(true); }
   else if (act === 'bon-new') bonForm(null);
   else if (act === 'bon-edit' && bon) bonForm(bon);
   else if (act === 'bon-pay' && bon) bonPayForm(bon);
@@ -890,6 +1002,7 @@ document.addEventListener('click', function (ev) {
     save(); render(); toast('Nabung hari ini ' + rp(r.amount) + ' tercatat. 🔥');
   }
   else if (act === 'harian-nabung') pocketAmountForm('Nabung jumlah lain', 'Jumlah nabung (Rp)', '', function (d) {
+    if (!Math.abs(L.num(d.amount))) { toast('Jumlah harus lebih dari Rp0.'); return; }
     L.addSaving(state, { pocket: 'harian', type: 'nabung', amount: Math.abs(L.num(d.amount)), date: d.date, note: d.note }); done('Tabungan bertambah.');
   });
   else if (act === 'harian-ambil') pocketAmountForm('Ambil tabungan', 'Jumlah diambil (Rp)', '', function (d) {
@@ -982,7 +1095,7 @@ document.addEventListener('click', function (ev) {
         done('Diserahkan ' + rp(rr.handed) + ' ke ' + name + '. Sisa kewajiban ' + rp(rr.remaining) + '.');
       });
   }
-  else if (act === 'hist-toggle') { histExpand[id] = !histExpand[id]; render(); }
+  else if (act === 'hist-toggle') { histExpand[id] = !histExpand[id]; render(true); }
   else if (act === 'pocket-new') pocketEditForm(null);
   else if (act === 'pocket-edit') pocketEditForm(id);
   else if (act === 'pocket-delete') {
@@ -1020,7 +1133,7 @@ document.addEventListener('click', function (ev) {
     });
   }
   else if (act === 'drive-restore') document.getElementById('fileDriveRestore').click();
-  else if (act === 'theme-set') { uiSettings.theme = el.getAttribute('data-v') === 'gelap' ? 'gelap' : 'terang'; saveUiSettings(); applyUiSettings(); render(); }
+  else if (act === 'theme-set') { uiSettings.theme = el.getAttribute('data-v') === 'gelap' ? 'gelap' : 'terang'; saveUiSettings(); applyUiSettings(); render(true); }
   else if (act === 'check-update') checkUpdate();
   else if (act === 'open-update') window.open('https://github.com/DLxmt/dl-buku-warung/actions', '_blank');
   else if (act === 'drive-connect') connectDrive();
@@ -1035,8 +1148,8 @@ document.addEventListener('input', function (ev) {
     var lbl = document.getElementById('scaleLabel'); if (lbl) lbl.textContent = uiSettings.scale + '%';
     saveUiSettings();
   }
-  if (ev.target.id === 'kasQ') { kasFilter.q = ev.target.value; var pos = ev.target.selectionStart; render(); var n = document.getElementById('kasQ'); n.focus(); n.setSelectionRange(pos, pos); }
-  if (ev.target.id === 'bonQ') { bonFilter.q = ev.target.value; var p2 = ev.target.selectionStart; render(); var n2 = document.getElementById('bonQ'); n2.focus(); n2.setSelectionRange(p2, p2); }
+  if (ev.target.id === 'kasQ') { kasFilter.q = ev.target.value; var pos = ev.target.selectionStart; render(true); var n = document.getElementById('kasQ'); n.focus(); n.setSelectionRange(pos, pos); }
+  if (ev.target.id === 'bonQ') { bonFilter.q = ev.target.value; var p2 = ev.target.selectionStart; render(true); var n2 = document.getElementById('bonQ'); n2.focus(); n2.setSelectionRange(p2, p2); }
 });
 document.addEventListener('change', function (ev) {
   if (ev.target.id === 'syncToggle') {
@@ -1067,10 +1180,9 @@ document.addEventListener('change', function (ev) {
     } catch (e) { toast('File backup Drive tidak terbaca. Data lama tetap aman.'); }
   });
   if (ev.target.id === 'fileCsv') readFile(ev.target, function (text) {
-    var txs = L.csvToTx(text);
-    if (!txs.length) { toast('Tidak ada transaksi terbaca dari CSV itu.'); return; }
-    txs.forEach(function (t) { state.transactions.push(t); });
-    save(); render(); toast(txs.length + ' transaksi kas diimpor dari CSV.');
+    var res = L.importCsvTx(state, text);
+    if (!res.total) { toast('Tidak ada transaksi terbaca dari CSV itu.'); return; }
+    save(); render(); toast(res.added + ' transaksi kas diimpor dari CSV' + (res.skipped ? ', ' + res.skipped + ' dobel dilewati.' : '.'));
   });
 });
 document.getElementById('sheetForm').addEventListener('submit', function (ev) {

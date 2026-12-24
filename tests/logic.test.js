@@ -187,4 +187,40 @@ check('catatan sendiri: tambah, saldo, ambil, rename warna, normalize, hapus', (
   assert.strictEqual(L.deleteCustomPocket(round, 'rokok').ok, false, 'bawaan tidak bisa dihapus');
 });
 
+// Daftar manual: buat, kolom, baris, normalize cadangan, data lama
+check('daftar manual: buat, tambah kolom baris menyesuaikan, edit/hapus baris, normalize', () => {
+  const st = L.emptyState();
+  const r = L.addManualList(st, 'Daftar Stok', '#0d9488', ['Nama', 'Jumlah']);
+  assert.strictEqual(r.ok, true);
+  const id = r.id;
+  assert.strictEqual(L.addManualRow(st, id, ['Kopi', '5']).ok, true);
+  assert.strictEqual(L.addManualColumn(st, id, 'Keterangan').ok, true);
+  assert.deepStrictEqual(L.manualListOf(st, id).rows[0], ['Kopi', '5', ''], 'baris lama menyesuaikan kolom baru');
+  assert.strictEqual(L.editManualRow(st, id, 0, ['Kopi', '7', 'baru']).ok, true);
+  assert.strictEqual(L.renameManualColumn(st, id, 1, 'Stok').ok, true);
+  assert.strictEqual(L.addManualRow(st, id, ['', '', '']).ok, false, 'baris kosong ditolak');
+  const round = L.normalizeState(JSON.parse(JSON.stringify(st)));
+  assert.strictEqual(L.manualListOf(round, id).name, 'Daftar Stok');
+  assert.deepStrictEqual(L.manualListOf(round, id).columns, ['Nama', 'Stok', 'Keterangan'], 'daftar ikut cadangan');
+  assert.deepStrictEqual(L.manualListOf(round, id).rows[0], ['Kopi', '7', 'baru']);
+  assert.strictEqual(L.deleteManualColumn(round, id, 2).ok, true);
+  assert.deepStrictEqual(L.manualListOf(round, id).rows[0], ['Kopi', '7']);
+  assert.strictEqual(L.deleteManualRow(round, id, 0).ok, true);
+  assert.strictEqual(L.manualListOf(round, id).rows.length, 0);
+  const old = L.normalizeState({ transactions: [] });
+  assert.deepStrictEqual(old.settings.manualLists, [], 'data lama tanpa daftar manual tetap terbaca');
+  assert.strictEqual(L.deleteManualList(round, id).ok, true);
+});
+
+// Impor CSV tidak dobel + tanggal tidak valid
+check('impor CSV dobel dilewati, tanggal tidak valid jadi hari ini', () => {
+  const st = L.emptyState();
+  const csv = 'tanggal,jenis,kategori,metode,jumlah,catatan,waktu\n2026-12-24,masuk,Penjualan kopi,Tunai,100000,,pagi\n';
+  assert.deepStrictEqual(L.importCsvTx(st, csv), { added: 1, skipped: 0, total: 1 });
+  assert.deepStrictEqual(L.importCsvTx(st, csv), { added: 0, skipped: 1, total: 1 }, 'impor ulang tidak dobel');
+  assert.strictEqual(st.transactions.length, 1);
+  const bad = L.normalizeState({ transactions: [{ type: 'in', category: 'X', amount: 1000, date: '2026-13-45' }] });
+  assert.strictEqual(bad.transactions[0].date, L.todayStr(), 'tanggal mustahil ditolak');
+});
+
 console.log('\nSemua ' + passed + ' tes logika lulus.');

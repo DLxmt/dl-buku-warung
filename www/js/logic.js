@@ -23,19 +23,24 @@
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
   function num(v) { var n = Number(String(v == null ? '' : v).replace(/\./g, '').replace(/[^0-9-]/g, '')); return isFinite(n) ? Math.round(n) : 0; }
   function todayStr(d) { d = d || new Date(); var p = function (x) { return String(x).padStart(2, '0'); }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
-  function validDate(s) { return /^\d{4}-\d{2}-\d{2}/.test(String(s || '')) ? String(s).slice(0, 10) : todayStr(); }
+  function validDate(s) {
+    s = String(s || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return todayStr();
+    var d = new Date(s + 'T12:00:00');
+    return (!isNaN(d) && todayStr(d) === s) ? s : todayStr();
+  }
 
   var POCKET_DEFS = {
     harian: { name: 'Celengan Harian', color: '#16a34a', icon: '🐷' },
-    rokok: { name: 'Uang Rokok', color: '#9333ea', icon: '🚬' },
-    botolan: { name: 'Celengan Botolan', color: '#0d9488', icon: '🍾' }
+    rokok: { name: 'Uang Rokok', color: '#9333ea', icon: '' },
+    botolan: { name: 'Celengan Botolan', color: '#0d9488', icon: '' }
   };
   function normColor(c, fallback) {
     c = String(c || '').trim();
     return /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : fallback;
   }
   function emptyState() {
-    return { version: 1, settings: { dailyTarget: 10000, pocketMeta: {}, customPockets: [] }, transactions: [], bons: [], savings: [], stock: { rokokBatang: 0, rokokPerBungkus: 12, botolan: {} } };
+    return { version: 1, settings: { dailyTarget: 10000, pocketMeta: {}, customPockets: [], manualLists: [] }, transactions: [], bons: [], savings: [], stock: { rokokBatang: 0, rokokPerBungkus: 12, botolan: {} } };
   }
   function normCustomPockets(raw) {
     var out = [], seen = {};
@@ -65,6 +70,7 @@
     if (!st.settings) st.settings = { dailyTarget: 10000 };
     if (!st.settings.pocketMeta) st.settings.pocketMeta = {};
     if (!Array.isArray(st.settings.customPockets)) st.settings.customPockets = [];
+    if (!Array.isArray(st.settings.manualLists)) st.settings.manualLists = [];
     return st.settings;
   }
   function pocketMeta(st, id) {
@@ -74,8 +80,8 @@
       return { id: id, name: String(m.name || '').trim() || POCKET_DEFS[id].name, color: normColor(m.color, POCKET_DEFS[id].color), icon: POCKET_DEFS[id].icon, custom: false };
     }
     var c = set.customPockets.filter(function (x) { return x.id === id; })[0];
-    if (c) return { id: id, name: c.name, color: normColor(c.color, '#2563eb'), icon: '📒', custom: true };
-    return { id: id, name: String(id || ''), color: '#2563eb', icon: '📒', custom: true };
+    if (c) return { id: id, name: c.name, color: normColor(c.color, '#2563eb'), icon: '', custom: true };
+    return { id: id, name: String(id || ''), color: '#2563eb', icon: '', custom: true };
   }
   function allPockets(st) {
     return ['harian', 'rokok', 'botolan'].concat(ensureSettings(st).customPockets.map(function (c) { return c.id; }))
@@ -115,6 +121,102 @@
     if (kind === 'ambil' && amt > pocketBalance(st, id)) return { ok: false, error: 'Saldo ' + pocketMeta(st, id).name + ' tidak cukup.' };
     addSaving(st, { pocket: id, type: kind === 'ambil' ? 'ambil' : 'manual', amount: kind === 'ambil' ? -amt : amt, date: validDate(opts.date), note: opts.note || (kind === 'ambil' ? 'Ambil' : 'Tambah manual') });
     return { ok: true, balance: pocketBalance(st, id) };
+  }
+
+  /* Daftar manual: kolom & baris bebas buatan pengguna, ikut cadangan/sinkron. */
+  function normManualLists(raw) {
+    var out = [], seen = {};
+    if (!Array.isArray(raw)) return out;
+    raw.forEach(function (l) {
+      if (!l || typeof l !== 'object') return;
+      var id = String(l.id || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+      var name = String(l.name || l.nama || '').trim();
+      if (!id || seen[id] || !name) return;
+      seen[id] = true;
+      var cols = (Array.isArray(l.columns) ? l.columns : []).map(function (c) { return String(c == null ? '' : c).trim() || 'Kolom'; }).slice(0, 8);
+      if (!cols.length) cols = ['Nama', 'Jumlah', 'Keterangan'];
+      var rows = (Array.isArray(l.rows) ? l.rows : []).slice(0, 500).map(function (r) {
+        var cells = Array.isArray(r) ? r : [r];
+        return cols.map(function (_, i) { return String(cells[i] == null ? '' : cells[i]); });
+      });
+      out.push({ id: id, name: name, color: normColor(l.color, '#2563eb'), columns: cols, rows: rows });
+    });
+    return out;
+  }
+  function manualListOf(st, id) {
+    return ensureSettings(st).manualLists.filter(function (l) { return l.id === id; })[0] || null;
+  }
+  function addManualList(st, name, color, columns) {
+    name = String(name || '').trim();
+    if (!name) return { ok: false, error: 'Nama daftar wajib diisi.' };
+    var cols = (Array.isArray(columns) ? columns : []).map(function (c) { return String(c || '').trim(); }).filter(Boolean).slice(0, 8);
+    if (!cols.length) cols = ['Nama', 'Jumlah', 'Keterangan'];
+    var id = 'daftar-' + uid();
+    ensureSettings(st).manualLists.push({ id: id, name: name, color: normColor(color, '#2563eb'), columns: cols, rows: [] });
+    return { ok: true, id: id };
+  }
+  function renameManualList(st, id, name, color) {
+    name = String(name || '').trim();
+    if (!name) return { ok: false, error: 'Nama daftar wajib diisi.' };
+    var l = manualListOf(st, id);
+    if (!l) return { ok: false, error: 'Daftar tidak ditemukan.' };
+    l.name = name; l.color = normColor(color, l.color);
+    return { ok: true };
+  }
+  function deleteManualList(st, id) {
+    var set = ensureSettings(st), before = set.manualLists.length;
+    set.manualLists = set.manualLists.filter(function (l) { return l.id !== id; });
+    return before !== set.manualLists.length ? { ok: true } : { ok: false, error: 'Daftar tidak ditemukan.' };
+  }
+  function addManualColumn(st, id, name) {
+    var l = manualListOf(st, id);
+    if (!l) return { ok: false, error: 'Daftar tidak ditemukan.' };
+    if (l.columns.length >= 8) return { ok: false, error: 'Maksimal 8 kolom.' };
+    l.columns.push(String(name || '').trim() || 'Kolom ' + (l.columns.length + 1));
+    l.rows.forEach(function (r) { r.push(''); });
+    return { ok: true };
+  }
+  function renameManualColumn(st, id, idx, name) {
+    var l = manualListOf(st, id);
+    if (!l || !l.columns[idx]) return { ok: false, error: 'Kolom tidak ditemukan.' };
+    name = String(name || '').trim();
+    if (!name) return { ok: false, error: 'Nama kolom wajib diisi.' };
+    l.columns[idx] = name;
+    return { ok: true };
+  }
+  function deleteManualColumn(st, id, idx) {
+    var l = manualListOf(st, id);
+    if (!l || !l.columns[idx]) return { ok: false, error: 'Kolom tidak ditemukan.' };
+    if (l.columns.length <= 1) return { ok: false, error: 'Daftar harus punya minimal 1 kolom.' };
+    l.columns.splice(idx, 1);
+    l.rows.forEach(function (r) { r.splice(idx, 1); });
+    return { ok: true };
+  }
+  function normCells(l, cells) {
+    cells = Array.isArray(cells) ? cells : [];
+    return l.columns.map(function (_, i) { return String(cells[i] == null ? '' : cells[i]).trim(); });
+  }
+  function addManualRow(st, id, cells) {
+    var l = manualListOf(st, id);
+    if (!l) return { ok: false, error: 'Daftar tidak ditemukan.' };
+    var row = normCells(l, cells);
+    if (!row.some(Boolean)) return { ok: false, error: 'Isi minimal satu kolom.' };
+    l.rows.push(row);
+    return { ok: true, index: l.rows.length - 1 };
+  }
+  function editManualRow(st, id, idx, cells) {
+    var l = manualListOf(st, id);
+    if (!l || !l.rows[idx]) return { ok: false, error: 'Baris tidak ditemukan.' };
+    var row = normCells(l, cells);
+    if (!row.some(Boolean)) return { ok: false, error: 'Isi minimal satu kolom.' };
+    l.rows[idx] = row;
+    return { ok: true };
+  }
+  function deleteManualRow(st, id, idx) {
+    var l = manualListOf(st, id);
+    if (!l || !l.rows[idx]) return { ok: false, error: 'Baris tidak ditemukan.' };
+    l.rows.splice(idx, 1);
+    return { ok: true };
   }
 
   function normTx(t) {
@@ -176,6 +278,7 @@
       if (target > 0) st.settings.dailyTarget = target;
       st.settings.pocketMeta = normPocketMeta(src.settings && src.settings.pocketMeta);
       st.settings.customPockets = normCustomPockets(src.settings && src.settings.customPockets);
+      st.settings.manualLists = normManualLists(src.settings && src.settings.manualLists);
       var txs = src.transactions || src.kas || src.transaksi || [];
       var bons = src.bons || src.bon || src.daftarBon || [];
       var savs = src.savings || src.celengan || src.kantong || [];
@@ -200,6 +303,9 @@
     }
     inc.settings.customPockets.forEach(function (c) {
       if (!out.settings.customPockets.some(function (x) { return x.id === c.id; })) out.settings.customPockets.push(c);
+    });
+    inc.settings.manualLists.forEach(function (l) {
+      if (!out.settings.manualLists.some(function (x) { return x.id === l.id; })) out.settings.manualLists.push(l);
     });
     Object.keys(inc.settings.pocketMeta).forEach(function (id) {
       if (!out.settings.pocketMeta[id]) out.settings.pocketMeta[id] = inc.settings.pocketMeta[id];
@@ -391,6 +497,18 @@
     }).filter(Boolean);
   }
 
+  function importCsvTx(st, text) {
+    var txs = csvToTx(text), seen = {}, added = 0, skipped = 0;
+    function sig(t) { return [t.date, t.type, t.category, t.method, t.amount, t.note, normShift(t)].join('|'); }
+    st.transactions.forEach(function (t) { seen[sig(t)] = true; });
+    txs.forEach(function (t) {
+      if (seen[sig(t)]) { skipped++; return; }
+      seen[sig(t)] = true; st.transactions.push(t); added++;
+    });
+    st.transactions.sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    return { added: added, skipped: skipped, total: txs.length };
+  }
+
   function monthSummary(st, ym) {
     var masuk = 0, keluar = 0;
     st.transactions.forEach(function (t) {
@@ -411,6 +529,9 @@
     POCKET_DEFS: POCKET_DEFS, pocketMeta: pocketMeta, allPockets: allPockets, addCustomPocket: addCustomPocket,
     renamePocket: renamePocket, deleteCustomPocket: deleteCustomPocket, customEntry: customEntry,
     dailyStreak: dailyStreak, rokokEntry: rokokEntry, botolanOwed: botolanOwed, botolanDeposit: botolanDeposit,
-    botolanHandOver: botolanHandOver, txToCsv: txToCsv, csvToTx: csvToTx, monthSummary: monthSummary
+    botolanHandOver: botolanHandOver, txToCsv: txToCsv, csvToTx: csvToTx, importCsvTx: importCsvTx, monthSummary: monthSummary,
+    normManualLists: normManualLists, manualListOf: manualListOf, addManualList: addManualList, renameManualList: renameManualList,
+    deleteManualList: deleteManualList, addManualColumn: addManualColumn, renameManualColumn: renameManualColumn,
+    deleteManualColumn: deleteManualColumn, addManualRow: addManualRow, editManualRow: editManualRow, deleteManualRow: deleteManualRow
   };
 });

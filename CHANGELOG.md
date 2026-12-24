@@ -1,5 +1,13 @@
 # Catatan Perubahan
 
+## 0.3.2 — 24 Desember 2026
+
+- 👁️ **Fitur mata sembunyi saldo**: tombol mata di header; semua nominal di aplikasi jadi Rp•••••• (saldo, Beranda, Kas, Bon, Celengan, Laporan), pilihan tersimpan. Angka yang sedang diketik di formulir tetap terlihat, stok batang/botol tetap terlihat.
+- 📋 **Daftar manual**: buat daftar sendiri di tab Celengan, tentukan kolom sendiri (tambah/ganti nama/hapus kolom, maks. 8), isi baris manual (tambah/edit/hapus), nama + chip label warna bisa diganti, ikut cadangan/sinkron.
+- Kolom yang memakan ruang diringkas: kartu kantong Beranda, transaksi terakhir (tombol edit/hapus jadi ikon kecil), header, hero, kartu Data, navigasi bawah.
+- Logo 🚬 rokok & 🍾 botolan dihapus; chip label catatan manual dirapikan (ukuran seragam, tanpa logo tambahan).
+- Perbaikan bug: halaman tidak lagi melompat ke atas saat mencari/menyaring/tema/mata; impor CSV yang sama tidak lagi dobel (dilewati + dilaporkan); jumlah Rp0 tidak bisa tersimpan di transaksi/bon/nabung manual; tanggal tidak valid (mis. 2026-13-45) ditolak jadi hari ini; hero bon tidak bocor terang di tema gelap; sheet formulir tidak kepotong saat skala besar.
+
 ## 0.3.1 — 24 Desember 2026
 
 - 🐷 Celengan ringkas: kartu Uang Rokok & Celengan Botolan (dan Harian) lebih kecil, riwayat 3 terakhir + tombol lihat semua. Nama tiap catatan bisa diedit (✏️) dengan chip label berwarna yang warnanya bisa diganti dari palet. Bisa **＋ Tambah catatan sendiri** (nama bebas + warna chip, saldo/tambah manual/ambil/riwayat/hapus sendiri), tampil juga di Beranda & Laporan, ikut cadangan/sinkron.

@@ -6,7 +6,7 @@
 
 **Catatan kas, bon, dan celengan — rapi, berwarna, dan gampang dipakai setiap hari.**
 
-`v0.3.1` · `com.bukuwarung` · `Android` · `Offline + Google Drive`
+`v0.3.2` · `com.bukuwarung` · `Android` · `Offline + Google Drive`
 
 </div>
 
@@ -37,11 +37,12 @@
 
 ### 🐷 Celengan
 - 🎯 **Celengan Harian** — target nabung per hari, tombol **Nabung Hari Ini**, streak 🔥, tambah manual
-- 🚬 **Uang Rokok** — kantong terpisah dari kas, jual per batang, beli per bungkus, tambah manual
-- 🍾 **Celengan Botolan** — setoran penitip minuman per nama, tombol **Serahkan**, tambah manual
+- **Uang Rokok** — kantong terpisah dari kas, jual per batang, beli per bungkus, tambah manual
+- **Celengan Botolan** — setoran penitip minuman per nama, tombol **Serahkan**, tambah manual
 - 📦 **Stok rokok & stok botolan tertera**, bisa diatur manual dan berkurang otomatis saat penjualan
 - ✏️ Nama tiap catatan bisa diedit + chip label berwarna (warna bisa diganti)
 - 📒 **Tambah catatan sendiri** — kantong buatanmu sendiri, nama & warna bebas
+- 📋 **Daftar manual** — buat daftar sendiri, kolom kamu tentukan (tambah/ganti nama/hapus kolom), baris diisi manual
 - 🧮 Semua kantong terpisah — uang tidak tercampur
 
 ### 📊 Laporan
@@ -59,6 +60,7 @@
 - 🔄 **Cek update** — lihat apakah ada versi Buku Warung yang lebih baru, langsung dari aplikasi
 - 🔍 **Skala tampilan 70%–150%** — besarkan atau kecilkan tampilan sesuai kenyamanan mata
 - 🎨 **Tema terang & gelap** — ganti suasana aplikasi, status bar ikut menyatu
+- 👁️ **Sembunyi saldo** — ketuk mata di header, semua nominal jadi Rp••••••
 
 ### 🗃️ Data
 - 📤 Ekspor cadangan **JSON** & **CSV**
