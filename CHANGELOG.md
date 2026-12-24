@@ -1,3 +1,6 @@
+## 0.4.2
+- Perbaiki import PluginMethod plugin GoogleAuth (build 0.4.1 gagal compile).
+
 ## 0.4.1
 - Kategori uang keluar ditambah Wifi dan Belanja.
 

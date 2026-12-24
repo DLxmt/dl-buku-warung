@@ -6,7 +6,7 @@
 
 **Catatan kas, bon, dan celengan — rapi, berwarna, dan gampang dipakai setiap hari.**
 
-`v0.4.1` · `com.dl.bukuwarung` · `Android` · `Offline + Google Drive`
+`v0.4.2` · `com.dl.bukuwarung` · `Android` · `Offline + Google Drive`
 
 </div>
 
