@@ -1,5 +1,11 @@
 # Catatan Perubahan
 
+## 0.3.6 — 24 Desember 2026
+
+- 🆔 **ID aplikasi diganti jadi `com.dl.bukuwarung`** agar tidak bentrok dengan aplikasi BukuWarung yang sudah ada di Play Store. Karena ID berubah, Android menganggapnya aplikasi baru: backup JSON dari aplikasi lama, pasang 0.3.6, impor cadangan, cek data, baru uninstal aplikasi lama. Nama paket di OAuth client Android Google Cloud juga perlu diganti ke ID baru (SHA-1 sama).
+- 🔔 Toast pemberitahuan jadi **chip kecil panel terang rapi di atas layar**.
+- 🔍 **Skala tampilan 70–150% diperbaiki agar tidak cacat di semua skala**: tombol, kolom, teks, kartu Cadangan, daftar Kas, dan kartu kantong menyesuaikan lebar efektif; navigator bawah ukurannya tetap nyaman diketuk dan tidak lagi menutupi konten.
+
 ## 0.3.5 — 24 Desember 2026
 
 - 🚬 **Uang Rokok kini per bungkus, bukan satuan lama**: stok tampil "Stok rokok: 19 bungkus" (+1/−1/Atur dalam bungkus). Stok lama otomatis dikonversi sekali ke bungkus (mis. 228 ÷ 12 = 19 bungkus), termasuk dari cadangan lama yang diimpor/digabung.
