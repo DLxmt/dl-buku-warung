@@ -1,11 +1,11 @@
 {
   "name": "dl-buku-warung",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "private": true,
   "description": "Buku Warung - catatan keluar masuk, bon, dan celengan warung kopi",
   "scripts": {
     "test": "node tests/logic.test.js",
-    "check": "node --check www/js/logic.js && node --check www/js/config.js && node --check www/js/sync.js && node --check www/js/app.js && node tests/logic.test.js",
+    "check": "node --check www/js/logic.js && node --check www/js/config.js && node --check www/js/sync.js && node --check www/js/app.js && node tests/version-sync.test.js && node tests/logic.test.js",
     "sync": "cap sync android"
   },
   "dependencies": {

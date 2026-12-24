@@ -1,6 +1,6 @@
 'use strict';
 var L = window.KasLogic;
-var APP_VERSION = '0.3.6';
+var APP_VERSION = '0.3.9';
 var state = load();
 var tab = 'beranda';
 var kasFilter = { q: '', type: 'semua', month: L.todayStr().slice(0, 7) };

@@ -1,3 +1,7 @@
+## 0.3.9
+- Versi aplikasi kini sinkron di semua tempat (Pengembang, Pembaruan, APK) + penjaga otomatis di CI yang menggagalkan build bila versi tidak sama.
+- Ukuran APK dioptimalkan: gambar splash dikonversi PNG ke WebP dan duplikat densitas dihapus (±1,12 MB → ±0,14 MB), resource bahasa dibatasi id/en, file META-INF usang dikecualikan dari paket.
+
 ## 0.3.8
 - Ikon dan teks navigator bawah membesar perlahan mengikuti skala di atas 100% (sampai 135%), tidak lagi tetap sementara bar-nya naik. Termasuk perbaikan 0.3.7 (nav aman dari nav bar HP, toast biru muda) yang build-nya gagal karena Maven 429.
 
