@@ -14,7 +14,7 @@ var uiSettings = { scale: 100, theme: 'terang', hide: false };
 try {
   var uiRaw = JSON.parse(localStorage.getItem(UI_KEY) || 'null');
   if (uiRaw && typeof uiRaw === 'object') {
-    if (uiRaw.scale) uiSettings.scale = Math.min(150, Math.max(70, Number(uiRaw.scale) || 100));
+    if (uiRaw.scale) uiSettings.scale = Math.min(135, Math.max(70, Number(uiRaw.scale) || 100));
     if (uiRaw.theme === 'gelap' || uiRaw.theme === 'terang') uiSettings.theme = uiRaw.theme;
     uiSettings.hide = !!uiRaw.hide;
   }
@@ -835,8 +835,10 @@ function viewData() {
       '<button class="seg-btn' + (uiSettings.theme === 'terang' ? ' on' : '') + '" data-act="theme-set" data-v="terang">☀️ Terang</button>' +
       '<button class="seg-btn' + (uiSettings.theme === 'gelap' ? ' on' : '') + '" data-act="theme-set" data-v="gelap">🌙 Gelap</button></span></div>' +
     '<div class="scale-row"><span>🔍 Skala tampilan</span><b id="scaleLabel">' + uiSettings.scale + '%</b></div>' +
-    '<input id="scaleRange" type="range" min="70" max="150" step="5" value="' + uiSettings.scale + '" aria-label="Skala tampilan">' +
-    '<div class="scale-marks"><span>70%</span><span>100%</span><span>150%</span></div></div>' +
+    '<input id="scaleRange" type="range" min="70" max="135" step="5" value="' + uiSettings.scale + '" aria-label="Skala tampilan">' +
+    '<div class="scale-marks"><span>70%</span><span>100%</span><span>135%</span></div>' +
+    '<div class="actions" style="margin-top:8px"><button class="btn btn-blue btn-small" data-act="scale-save">💾 Simpan skala</button></div>' +
+    '<p class="muted">Geser untuk pratinjau, ketuk Simpan skala agar tersimpan.</p></div>' +
     '<h2 class="section">☁️ Cadangan</h2>' +
     '<div class="card backup-card">' + syncHtml + '</div>' +
     '<div class="card"><h3 style="margin:0 0 8px">Backup & restore manual</h3>' +
@@ -1276,6 +1278,7 @@ document.addEventListener('click', function (ev) {
     });
   }
   else if (act === 'drive-restore') document.getElementById('fileDriveRestore').click();
+  else if (act === 'scale-save') { saveUiSettings(); toast('Skala ' + uiSettings.scale + '% tersimpan 💾'); }
   else if (act === 'theme-set') { uiSettings.theme = el.getAttribute('data-v') === 'gelap' ? 'gelap' : 'terang'; saveUiSettings(); applyUiSettings(); render(true); }
   else if (act === 'check-update') checkUpdate();
   else if (act === 'open-update') window.open('https://github.com/DLxmt/dl-buku-warung/actions', '_blank');
@@ -1296,10 +1299,10 @@ document.addEventListener('click', function (ev) {
 
 document.addEventListener('input', function (ev) {
   if (ev.target.id === 'scaleRange') {
-    uiSettings.scale = Math.min(150, Math.max(70, Number(ev.target.value) || 100));
+    uiSettings.scale = Math.min(135, Math.max(70, Number(ev.target.value) || 100));
     document.documentElement.style.zoom = String(uiSettings.scale / 100);
+    document.documentElement.style.setProperty('--ui-scale', String(uiSettings.scale / 100));
     var lbl = document.getElementById('scaleLabel'); if (lbl) lbl.textContent = uiSettings.scale + '%';
-    saveUiSettings();
   }
   if (ev.target.id === 'kasQ') { kasFilter.q = ev.target.value; var pos = ev.target.selectionStart; render(true); var n = document.getElementById('kasQ'); n.focus(); n.setSelectionRange(pos, pos); }
   if (ev.target.id === 'bonQ') { bonFilter.q = ev.target.value; var p2 = ev.target.selectionStart; render(true); var n2 = document.getElementById('bonQ'); n2.focus(); n2.setSelectionRange(p2, p2); }
