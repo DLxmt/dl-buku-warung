@@ -8,6 +8,17 @@
   var CATEGORIES_IN = ['Penjualan kopi', 'Penjualan lain', 'Pembayaran bon', 'Lain-lain'];
   var CATEGORIES_OUT = ['Beli biji kopi', 'Bahan baku', 'Sewa', 'Listrik/air', 'Transport', 'Gaji', 'Lain-lain'];
   var METHODS = ['Tunai', 'QRIS', 'Transfer'];
+  var SHIFTS = ['pagi', 'sore', 'malam'];
+  var SHIFT_LABELS = { pagi: '🌅 Pagi', sore: '🌇 Sore', malam: '🌙 Malam' };
+  function shiftForHour(h) { h = Number(h); if (h >= 4 && h < 12) return 'pagi'; if (h >= 12 && h < 18) return 'sore'; return 'malam'; }
+  function shiftNow(d) { return shiftForHour((d || new Date()).getHours()); }
+  function normShift(t) {
+    var v = String((t && (t.shift || t.waktu)) || '').toLowerCase();
+    if (SHIFTS.indexOf(v) >= 0) return v;
+    var c = t && (t.createdAt || t.dibuatPada || t.timestamp);
+    if (c) { var d = new Date(c); if (!isNaN(d)) return shiftForHour(d.getHours()); }
+    return 'pagi'; // data lama tanpa jam: dianggap pagi
+  }
 
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
   function num(v) { var n = Number(String(v == null ? '' : v).replace(/[^0-9.-]/g, '')); return isFinite(n) ? Math.round(n) : 0; }
@@ -15,7 +26,7 @@
   function validDate(s) { return /^\d{4}-\d{2}-\d{2}/.test(String(s || '')) ? String(s).slice(0, 10) : todayStr(); }
 
   function emptyState() {
-    return { version: 1, settings: { dailyTarget: 10000 }, transactions: [], bons: [], savings: [] };
+    return { version: 1, settings: { dailyTarget: 10000 }, transactions: [], bons: [], savings: [], stock: { rokokBatang: 0, rokokPerBungkus: 12, botolan: {} } };
   }
 
   function normTx(t) {
@@ -28,7 +39,8 @@
       id: String(t.id || uid()), type: type,
       category: String(t.category || t.kategori || 'Lain-lain'),
       method: METHODS.indexOf(t.method || t.metode) >= 0 ? (t.method || t.metode) : 'Tunai',
-      amount: amount, date: validDate(t.date || t.tanggal),
+      amount: amount, date: validDate(t.date || t.tanggal), shift: normShift(t),
+      createdAt: String(t.createdAt || ''),
       note: String(t.note || t.catatan || t.keterangan || '')
     };
   }
@@ -78,6 +90,11 @@
       if (Array.isArray(txs)) st.transactions = txs.map(normTx).filter(Boolean);
       if (Array.isArray(bons)) st.bons = bons.map(normBon).filter(Boolean);
       if (Array.isArray(savs)) st.savings = savs.map(normSaving).filter(Boolean);
+      var stk = src.stock || src.stok || {};
+      st.stock.rokokBatang = Math.max(0, num(stk.rokokBatang != null ? stk.rokokBatang : stk.rokok));
+      var per = num(stk.rokokPerBungkus); if (per > 0) st.stock.rokokPerBungkus = per;
+      var bot = stk.botolan || {};
+      if (bot && typeof bot === 'object') Object.keys(bot).forEach(function (k) { st.stock.botolan[String(k)] = Math.max(0, num(bot[k])); });
     } catch (e) { return emptyState(); }
     return st;
   }
@@ -92,13 +109,49 @@
     addAll(out.transactions, inc.transactions);
     addAll(out.bons, inc.bons);
     addAll(out.savings, inc.savings);
+    if (!out.stock.rokokBatang && inc.stock.rokokBatang) out.stock.rokokBatang = inc.stock.rokokBatang;
+    Object.keys(inc.stock.botolan).forEach(function (k) { if (!(k in out.stock.botolan)) out.stock.botolan[k] = inc.stock.botolan[k]; });
     return out;
   }
 
   function cashBalance(st) {
     return st.transactions.reduce(function (s, t) { return s + (t.type === 'in' ? t.amount : -t.amount); }, 0);
   }
-  function addTx(st, tx) { var t = normTx(tx); if (!t) return null; st.transactions.unshift(t); return t; }
+  function addTx(st, tx) {
+    tx = tx || {};
+    if (!tx.shift) tx.shift = shiftNow();
+    if (!tx.createdAt) tx.createdAt = new Date().toISOString();
+    var t = normTx(tx); if (!t) return null; st.transactions.unshift(t); return t;
+  }
+  function salesByShift(st, date) {
+    date = validDate(date);
+    var out = { pagi: { items: [], total: 0 }, sore: { items: [], total: 0 }, malam: { items: [], total: 0 } };
+    st.transactions.forEach(function (t) {
+      if (t.date !== date || t.type !== 'in') return;
+      var sh = normShift(t); out[sh].items.push(t); out[sh].total += t.amount;
+    });
+    return out;
+  }
+  /* Stok: tidak pernah negatif; pengurangan berlebih dipotong di 0 + peringatan. */
+  function ensureStock(st) { if (!st.stock) st.stock = emptyState().stock; if (!st.stock.botolan) st.stock.botolan = {}; return st.stock; }
+  function adjustRokokStock(st, delta) {
+    var stk = ensureStock(st), want = stk.rokokBatang + num(delta);
+    stk.rokokBatang = Math.max(0, want);
+    return { stock: stk.rokokBatang, clamped: want < 0 };
+  }
+  function setRokokStock(st, value) { ensureStock(st).rokokBatang = Math.max(0, num(value)); return st.stock.rokokBatang; }
+  function botolanStockOf(st, name) { return Math.max(0, num(ensureStock(st).botolan[name])); }
+  function botolanStockTotal(st) { var b = ensureStock(st).botolan; return Object.keys(b).reduce(function (s, k) { return s + Math.max(0, num(b[k])); }, 0); }
+  function adjustBotolanStock(st, name, delta) {
+    name = String(name || '').trim(); if (!name) return { stock: 0, clamped: false };
+    var stk = ensureStock(st), want = botolanStockOf(st, name) + num(delta);
+    stk.botolan[name] = Math.max(0, want);
+    return { stock: stk.botolan[name], clamped: want < 0 };
+  }
+  function setBotolanStock(st, name, value) {
+    name = String(name || '').trim(); if (!name) return 0;
+    ensureStock(st).botolan[name] = Math.max(0, num(value)); return st.stock.botolan[name];
+  }
 
   function bonRemaining(b) { return Math.max(0, b.total - b.paid); }
   function bonStatus(b) { if (bonRemaining(b) <= 0) return 'LUNAS'; return b.paid > 0 ? 'DICICIL' : 'BELUM BAYAR'; }
@@ -115,7 +168,7 @@
     bon.paid += bayar;
     bon.payments.push({ id: uid(), amount: bayar, date: date, recordCash: !!opts.recordCash });
     if (opts.recordCash) {
-      addTx(st, { type: 'in', category: 'Pembayaran bon', method: opts.method || 'Tunai', amount: bayar, date: date, note: 'Bayar bon ' + bon.name });
+      addTx(st, { type: 'in', category: 'Pembayaran bon', method: opts.method || 'Tunai', amount: bayar, date: date, shift: opts.shift, note: 'Bayar bon ' + bon.name });
     }
     return { ok: true, paid: bayar, remaining: bonRemaining(bon), status: bonStatus(bon) };
   }
@@ -150,17 +203,24 @@
     var amt = Math.abs(num(amount));
     if (!amt) return { ok: false, error: 'Jumlah harus lebih dari Rp0.' };
     var date = validDate(opts.date);
-    if (kind === 'jual') {
+    var stockWarn = '';
+    if (kind === 'manual') {
+      addSaving(st, { pocket: 'rokok', type: 'manual', amount: amt, date: date, note: opts.note || 'Tambah manual uang rokok' });
+    } else if (kind === 'jual') {
+      if (num(opts.batang) > 0 && adjustRokokStock(st, -Math.abs(num(opts.batang))).clamped) stockWarn = 'Stok rokok kurang dari penjualan, stok dipotong jadi 0 batang.';
       addSaving(st, { pocket: 'rokok', type: 'jual', amount: amt, date: date, note: opts.note || 'Penjualan rokok', batang: opts.batang });
       if (opts.recordCash) addTx(st, { type: 'in', category: 'Penjualan lain', method: opts.method || 'Tunai', amount: amt, date: date, note: 'Penjualan rokok' });
     } else if (kind === 'stok') {
+      var perBungkus = num(opts.batangPerBungkus) > 0 ? num(opts.batangPerBungkus) : ensureStock(st).rokokPerBungkus;
+      ensureStock(st).rokokPerBungkus = perBungkus;
+      if (num(opts.bungkus) > 0) adjustRokokStock(st, Math.abs(num(opts.bungkus)) * perBungkus);
       addSaving(st, { pocket: 'rokok', type: 'stok', amount: -amt, date: date, note: opts.note || 'Beli stok rokok', bungkus: opts.bungkus });
       if (opts.recordCash) addTx(st, { type: 'out', category: 'Bahan baku', method: opts.method || 'Tunai', amount: amt, date: date, note: 'Beli stok rokok' });
     } else if (kind === 'ambil') {
       if (amt > pocketBalance(st, 'rokok')) return { ok: false, error: 'Saldo Uang Rokok tidak cukup.' };
       addSaving(st, { pocket: 'rokok', type: 'ambil', amount: -amt, date: date, note: opts.note || 'Ambil uang rokok' });
     } else return { ok: false, error: 'Jenis catatan rokok tidak dikenal.' };
-    return { ok: true, balance: pocketBalance(st, 'rokok') };
+    return { ok: true, balance: pocketBalance(st, 'rokok'), stock: ensureStock(st).rokokBatang, warning: stockWarn };
   }
 
   /* Celengan Botolan: uang penitip, tidak pernah masuk kas. */
@@ -170,7 +230,7 @@
       var name = s.name || 'Tanpa nama';
       if (!map[name]) map[name] = { name: name, owed: 0, bottles: 0, deposited: 0, handed: 0 };
       map[name].owed += s.amount;
-      if (s.type === 'setoran') { map[name].bottles += s.bottles || 0; map[name].deposited += s.amount; }
+      if (s.type === 'setoran' || s.type === 'manual') { map[name].bottles += s.bottles || 0; map[name].deposited += s.amount; }
       if (s.type === 'serahkan') map[name].handed += -s.amount;
     });
     return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return b.owed - a.owed; });
@@ -180,8 +240,12 @@
     var amt = Math.abs(num(amount));
     if (!String(name || '').trim()) return { ok: false, error: 'Nama penitip wajib diisi.' };
     if (!amt) return { ok: false, error: 'Jumlah setoran harus lebih dari Rp0.' };
-    addSaving(st, { pocket: 'botolan', type: 'setoran', amount: amt, date: validDate(opts.date), name: String(name).trim(), bottles: opts.bottles, note: opts.note || 'Setoran minuman titipan' });
-    return { ok: true };
+    var type = opts.manual ? 'manual' : 'setoran';
+    addSaving(st, { pocket: 'botolan', type: type, amount: amt, date: validDate(opts.date), name: String(name).trim(), bottles: opts.bottles, note: opts.note || (opts.manual ? 'Tambah manual botolan' : 'Setoran minuman titipan') });
+    var warn = '';
+    if (num(opts.bottles) > 0 && adjustBotolanStock(st, String(name).trim(), -Math.abs(num(opts.bottles))).clamped)
+      warn = 'Stok botolan ' + String(name).trim() + ' kurang dari botol terjual, stok dipotong jadi 0 botol.';
+    return { ok: true, stock: botolanStockOf(st, String(name).trim()), warning: warn };
   }
   function botolanHandOver(st, name, amount, opts) {
     opts = opts || {};
@@ -195,9 +259,9 @@
 
   function csvEscape(v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   function txToCsv(st) {
-    var rows = [['tanggal', 'jenis', 'kategori', 'metode', 'jumlah', 'catatan']];
+    var rows = [['tanggal', 'jenis', 'kategori', 'metode', 'jumlah', 'catatan', 'waktu']];
     st.transactions.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (t) {
-      rows.push([t.date, t.type === 'in' ? 'masuk' : 'keluar', t.category, t.method, t.amount, t.note]);
+      rows.push([t.date, t.type === 'in' ? 'masuk' : 'keluar', t.category, t.method, t.amount, t.note, normShift(t)]);
     });
     return rows.map(function (r) { return r.map(csvEscape).join(','); }).join('\n') + '\n';
   }
@@ -221,11 +285,11 @@
     var head = rows[0].map(function (h) { return h.trim().toLowerCase(); });
     var idx = function (names) { for (var i = 0; i < names.length; i++) { var j = head.indexOf(names[i]); if (j >= 0) return j; } return -1; };
     var iDate = idx(['tanggal', 'date']), iType = idx(['jenis', 'type']), iCat = idx(['kategori', 'category']),
-      iMethod = idx(['metode', 'method']), iAmt = idx(['jumlah', 'amount', 'nominal']), iNote = idx(['catatan', 'note']);
+      iMethod = idx(['metode', 'method']), iAmt = idx(['jumlah', 'amount', 'nominal']), iNote = idx(['catatan', 'note']), iShift = idx(['waktu', 'shift']);
     var start = iAmt >= 0 ? 1 : 0;
     if (iAmt < 0) { iDate = 0; iType = 1; iCat = 2; iMethod = 3; iAmt = 4; iNote = 5; }
     return rows.slice(start).map(function (r) {
-      return normTx({ date: r[iDate], type: r[iType], category: r[iCat], method: r[iMethod], amount: r[iAmt], note: r[iNote] });
+      return normTx({ date: r[iDate], type: r[iType], category: r[iCat], method: r[iMethod], amount: r[iAmt], note: r[iNote], shift: iShift >= 0 ? r[iShift] : '' });
     }).filter(Boolean);
   }
 
@@ -239,7 +303,10 @@
   }
 
   return {
-    STORAGE_KEY: STORAGE_KEY, CATEGORIES_IN: CATEGORIES_IN, CATEGORIES_OUT: CATEGORIES_OUT, METHODS: METHODS,
+    STORAGE_KEY: STORAGE_KEY, CATEGORIES_IN: CATEGORIES_IN, CATEGORIES_OUT: CATEGORIES_OUT, METHODS: METHODS, SHIFTS: SHIFTS, SHIFT_LABELS: SHIFT_LABELS,
+    shiftForHour: shiftForHour, shiftNow: shiftNow, normShift: normShift, salesByShift: salesByShift,
+    adjustRokokStock: adjustRokokStock, setRokokStock: setRokokStock, botolanStockOf: botolanStockOf,
+    botolanStockTotal: botolanStockTotal, adjustBotolanStock: adjustBotolanStock, setBotolanStock: setBotolanStock,
     uid: uid, num: num, todayStr: todayStr, emptyState: emptyState, normalizeState: normalizeState, mergeState: mergeState,
     cashBalance: cashBalance, addTx: addTx, bonRemaining: bonRemaining, bonStatus: bonStatus, totalUnpaid: totalUnpaid,
     payBon: payBon, pocketBalance: pocketBalance, addSaving: addSaving, nabungHariIni: nabungHariIni,

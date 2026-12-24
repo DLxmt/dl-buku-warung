@@ -1,6 +1,6 @@
 'use strict';
 var L = window.KasLogic;
-var APP_VERSION = '0.2.0';
+var APP_VERSION = '0.3.0';
 var state = load();
 var tab = 'beranda';
 var kasFilter = { q: '', type: 'semua', month: L.todayStr().slice(0, 7) };
@@ -201,7 +201,7 @@ async function connectDrive() {
       resourceUrl: 'https://www.googleapis.com/oauth2/v3/userinfo',
       pkceEnabled: true,
       additionalParameters: { access_type: 'offline', prompt: 'consent' },
-      android: { appId: oauthClientId(), responseType: 'code', redirectUrl: 'com.bukuwarung:/' }
+      android: { appId: oauthClientId(), responseType: 'code', redirectUrl: 'com.googleusercontent.apps.703450052661-bcg59nv59c9p06s321svo43ou0d6isjl:/oauth2redirect' }
     });
     var tok = parseTokenResponse(resp);
     if (!tok.accessToken) { toast('Login Google tidak mengembalikan token. Coba lagi.'); return; }
@@ -296,6 +296,7 @@ function viewBeranda() {
     '<p style="margin:12px 0 0;opacity:.92">Bulan ini: masuk <b>' + rp(bulan.masuk) + '</b> · keluar <b>' + rp(bulan.keluar) + '</b> · selisih <b>' + rp(bulan.selisih) + '</b></p></section>' +
   '<div class="quick"><button class="btn btn-green" data-act="tx-new" data-type="in">＋ Uang Masuk</button>' +
   '<button class="btn btn-red" data-act="tx-new" data-type="out">－ Uang Keluar</button></div>' +
+  shiftSummaryCard(today) +
   '<h2 class="section">Kantong terpisah</h2><div class="grid2">' +
     pocketCard('p-bon', '🧾', 'Bon belum lunas', rp(L.totalUnpaid(state)), 'bon') +
     pocketCard('p-harian', '🐷', 'Celengan Harian' + (streak ? ' · 🔥' + streak + ' hari' : ''), rp(L.pocketBalance(state, 'harian')), 'celengan') +
@@ -313,10 +314,32 @@ function pocketCard(cls, ic, label, value, goto) {
 }
 function txCard(t) {
   return '<div class="card"><div class="row"><span class="dot" style="background:' + (CAT_COLORS[t.category] || '#78716c') + '"></span>' +
-    '<div class="grow"><b>' + esc(t.category) + '</b><span class="muted">' + fmtDate(t.date) + ' · ' + esc(t.method) + (t.note ? ' · ' + esc(t.note) : '') + '</span></div>' +
+    '<div class="grow"><b>' + esc(t.category) + '</b><span class="muted">' + fmtDate(t.date) + ' · ' + L.SHIFT_LABELS[L.normShift(t)] + ' · ' + esc(t.method) + (t.note ? ' · ' + esc(t.note) : '') + '</span></div>' +
     '<span class="amt ' + t.type + '">' + (t.type === 'in' ? '+' : '−') + rp(t.amount) + '</span></div>' +
     '<div class="actions"><button class="btn btn-ghost btn-small" data-act="tx-edit" data-id="' + t.id + '">✏️ Edit</button>' +
     '<button class="btn btn-ghost btn-small" data-act="tx-del" data-id="' + t.id + '">🗑️ Hapus</button></div></div>';
+}
+
+/* ---------- Hasil penjualan per waktu (pagi/sore/malam) ---------- */
+function shiftCol(shift, data) {
+  var items = data.items.slice(0, 8).map(function (t) {
+    return '<div class="shift-item"><span>' + esc(t.note || t.category) + '<small>' + esc(t.category) + ' · ' + esc(t.method) + '</small></span><b>' + rp(t.amount) + '</b></div>';
+  }).join('');
+  if (data.items.length > 8) items += '<div class="shift-item"><span class="muted">+' + (data.items.length - 8) + ' catatan lain</span></div>';
+  return '<div class="shift-col shift-' + shift + '"><div class="shift-head"><span>' + L.SHIFT_LABELS[shift] + '</span><b>' + rp(data.total) + '</b></div>' +
+    (items || '<p class="muted" style="margin:6px 2px">Belum ada penjualan.</p>') + '</div>';
+}
+function shiftBoard(date) {
+  var by = L.salesByShift(state, date);
+  return '<h2 class="section">Hasil penjualan hari ini</h2><div class="shift-board">' +
+    '<div class="shift-left">' + shiftCol('pagi', by.pagi) + '</div>' +
+    '<div class="shift-right">' + shiftCol('sore', by.sore) + shiftCol('malam', by.malam) + '</div></div>' +
+    '<p class="muted">Kiri pagi, kanan sore &amp; malam. Waktu dipilih otomatis saat mencatat dan bisa diubah di formulir.</p>';
+}
+function shiftSummaryCard(date) {
+  var by = L.salesByShift(state, date);
+  return '<div class="card shift-summary"><b>Hasil penjualan hari ini</b><div class="shift-totals">' +
+    L.SHIFTS.map(function (sh) { return '<span>' + L.SHIFT_LABELS[sh] + '<b>' + rp(by[sh].total) + '</b></span>'; }).join('') + '</div></div>';
 }
 
 /* ---------- Kas ---------- */
@@ -330,6 +353,8 @@ function viewKas() {
   var sum = L.monthSummary(state, kasFilter.month || L.todayStr().slice(0, 7));
   return '<div class="quick"><button class="btn btn-green" data-act="tx-new" data-type="in">＋ Uang Masuk</button>' +
     '<button class="btn btn-red" data-act="tx-new" data-type="out">－ Uang Keluar</button></div>' +
+    shiftBoard(L.todayStr()) +
+    '<h2 class="section">Semua transaksi kas</h2>' +
     '<div class="searchbar"><input id="kasQ" type="search" placeholder="🔎 Cari kategori / catatan…" value="' + esc(kasFilter.q) + '">' +
     '<input id="kasMonth" type="month" value="' + esc(kasFilter.month) + '" style="max-width:165px"></div>' +
     '<div class="chips">' + [['semua', 'Semua'], ['in', '⬆ Masuk'], ['out', '⬇ Keluar']].map(function (c) {
@@ -346,14 +371,13 @@ function bonCard(b) {
   var sisa = L.bonRemaining(b), status = L.bonStatus(b);
   var pct = b.total > 0 ? Math.min(100, Math.round(b.paid / b.total * 100)) : 100;
   var badge = status === 'LUNAS' ? 'b-paid' : status === 'DICICIL' ? 'b-part' : 'b-unpaid';
-  return '<div class="card"><div class="row"><span class="avatar" style="background:' + avColor(b.name) + '">' + initial(b.name) + '</span>' +
+  return '<div class="card bon-compact"><div class="row"><span class="avatar avatar-sm" style="background:' + avColor(b.name) + '">' + initial(b.name) + '</span>' +
     '<div class="grow"><b>' + esc(b.name) + '</b><span class="muted">' + esc(b.detail || 'Bon') + ' · ' + fmtDate(b.date) + (b.note ? ' · ' + esc(b.note) : '') + '</span></div>' +
     '<span class="badge ' + badge + '">' + status + '</span></div>' +
-    '<div class="progress"><div style="width:' + pct + '%"></div></div>' +
-    '<div class="kv"><span>Total bon</span><b>' + rp(b.total) + '</b></div>' +
-    '<div class="kv"><span>Sudah dibayar</span><b>' + rp(b.paid) + '</b></div>' +
-    '<div class="kv"><span>Sisa bon</span><b style="color:' + (sisa ? 'var(--red)' : 'var(--green)') + '">' + rp(sisa) + '</b></div>' +
-    '<div class="actions">' + (sisa > 0 ? '<button class="btn btn-green btn-small" data-act="bon-pay" data-id="' + b.id + '">💰 Bayar</button>' : '') +
+    '<div class="bon-line"><span class="muted">Total ' + rp(b.total) + ' · dibayar ' + rp(b.paid) + '</span>' +
+    '<span class="bon-sisa" style="color:' + (sisa ? 'var(--red)' : 'var(--green)') + '">Sisa ' + rp(sisa) + '</span></div>' +
+    '<div class="progress progress-sm"><div style="width:' + pct + '%"></div></div>' +
+    '<div class="actions actions-sm">' + (sisa > 0 ? '<button class="btn btn-green btn-small" data-act="bon-pay" data-id="' + b.id + '">💰 Bayar</button>' : '') +
     '<button class="btn btn-ghost btn-small" data-act="bon-edit" data-id="' + b.id + '">✏️ Edit</button>' +
     '<button class="btn btn-ghost btn-small" data-act="bon-del" data-id="' + b.id + '">🗑️ Hapus</button></div></div>';
 }
@@ -377,13 +401,19 @@ function viewBon() {
 function savingHistory(pocket) {
   var list = state.savings.filter(function (s) { return s.pocket === pocket; }).slice(0, 15);
   if (!list.length) return '<p class="muted">Belum ada riwayat.</p>';
-  var labels = { 'nabung-harian': 'Nabung harian', 'nabung': 'Nabung', 'ambil': 'Ambil', 'jual': 'Penjualan rokok', 'stok': 'Beli stok rokok', 'setoran': 'Setoran penitip', 'serahkan': 'Diserahkan ke penitip' };
+  var labels = { 'nabung-harian': 'Nabung harian', 'nabung': 'Nabung', 'ambil': 'Ambil', 'jual': 'Penjualan rokok', 'stok': 'Beli stok rokok', 'setoran': 'Setoran penitip', 'serahkan': 'Diserahkan ke penitip', 'manual': 'Tambah manual' };
   return list.map(function (s) {
     var extra = [s.name, s.bottles ? s.bottles + ' botol' : '', s.batang ? s.batang + ' batang' : '', s.bungkus ? s.bungkus + ' bungkus' : '', s.note].filter(Boolean).join(' · ');
     return '<div class="kv"><span>' + esc(labels[s.type] || s.type) + '<br><small class="muted">' + fmtDate(s.date) + (extra ? ' · ' + esc(extra) : '') + '</small></span>' +
       '<span><b class="amt ' + (s.amount >= 0 ? 'in' : 'out') + '">' + (s.amount >= 0 ? '+' : '−') + rp(Math.abs(s.amount)) + '</b> ' +
       '<button class="icon-btn" style="width:34px;height:34px" data-act="saving-del" data-id="' + s.id + '" aria-label="Hapus">🗑️</button></span></div>';
   }).join('');
+}
+function stockRow(label, value, hint, act) {
+  return '<div class="stock-row"><div class="grow"><b>' + label + ': ' + esc(value) + '</b><span class="muted">' + esc(hint) + '</span></div>' +
+    '<button class="btn btn-ghost btn-small" data-act="' + act + '-minus" aria-label="Kurangi stok">−1</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="' + act + '-plus" aria-label="Tambah stok">＋1</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="' + act + '-set">Atur</button></div>';
 }
 function viewCelengan() {
   var today = L.todayStr(), ym = today.slice(0, 7);
@@ -395,22 +425,28 @@ function viewCelengan() {
   return '' +
   '<section class="card" style="border-top:6px solid var(--green)"><div class="row"><span style="font-size:30px">🐷</span><div class="grow"><b>Celengan Harian</b><span class="muted">Target ' + rp(state.settings.dailyTarget) + '/hari' + (streak ? ' · 🔥 ' + streak + ' hari berturut-turut' : '') + ' · bulan ini ' + rp(bulanIni) + '</span></div><b class="amt in">' + rp(L.pocketBalance(state, 'harian')) + '</b></div>' +
     '<div class="actions"><button class="btn btn-green btn-small" data-act="nabung-hari-ini" ' + (sudah ? 'disabled style="opacity:.5"' : '') + '>' + (sudah ? '✅ Sudah nabung hari ini' : 'Nabung Hari Ini ' + rp(state.settings.dailyTarget)) + '</button></div>' +
-    '<div class="actions"><button class="btn btn-ghost btn-small" data-act="harian-nabung">Nabung jumlah lain</button>' +
+    '<div class="actions"><button class="btn btn-ghost btn-small" data-act="harian-nabung">＋ Tambah manual</button>' +
     '<button class="btn btn-ghost btn-small" data-act="harian-ambil">Ambil tabungan</button>' +
     '<button class="btn btn-ghost btn-small" data-act="harian-target">🎯 Target</button></div>' + savingHistory('harian') + '</section>' +
 
   '<section class="card" style="border-top:6px solid var(--purple)"><div class="row"><span style="font-size:30px">🚬</span><div class="grow"><b>Uang Rokok</b><span class="muted">Kantong terpisah dari kas warung</span></div><b class="amt" style="color:var(--purple)">' + rp(L.pocketBalance(state, 'rokok')) + '</b></div>' +
+    stockRow('🚬 Stok rokok', state.stock.rokokBatang + ' batang', '± ' + (state.stock.rokokBatang / state.stock.rokokPerBungkus).toFixed(1).replace('.', ',') + ' bungkus (isi ' + state.stock.rokokPerBungkus + '/bungkus)', 'rokok-stock') +
     '<div class="actions"><button class="btn btn-purple btn-small" data-act="rokok-jual">＋ Penjualan rokok</button>' +
     '<button class="btn btn-pink btn-small" data-act="rokok-stok">－ Beli stok</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="rokok-manual">＋ Tambah manual</button>' +
     '<button class="btn btn-ghost btn-small" data-act="rokok-ambil">Ambil uang</button></div>' + savingHistory('rokok') + '</section>' +
 
   '<section class="card" style="border-top:6px solid var(--teal)"><div class="row"><span style="font-size:30px">🍾</span><div class="grow"><b>Celengan Botolan</b><span class="muted">Uang setoran penitip minuman — bukan uang kas warung</span></div><b class="amt" style="color:var(--teal)">' + rp(L.pocketBalance(state, 'botolan')) + '</b></div>' +
-    '<div class="actions"><button class="btn btn-teal btn-small" data-act="botolan-setor">＋ Catat setoran penitip</button></div>' +
+    stockRow('🍾 Stok botolan', L.botolanStockTotal(state) + ' botol', 'total semua penitip', 'botolan-stock') +
+    '<div class="actions"><button class="btn btn-teal btn-small" data-act="botolan-setor">＋ Catat setoran penitip</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="botolan-manual">＋ Tambah manual</button></div>' +
     (penitip.length ? penitip.map(function (p) {
       return '<div class="card" style="margin:10px 0"><div class="row"><span class="avatar" style="background:' + avColor(p.name) + '">' + initial(p.name) + '</span>' +
-        '<div class="grow"><b>' + esc(p.name) + '</b><span class="muted">' + p.bottles + ' botol terjual · terkumpul ' + rp(p.deposited) + ' · sudah diserahkan ' + rp(p.handed) + '</span></div></div>' +
+        '<div class="grow"><b>' + esc(p.name) + '</b><span class="muted">' + p.bottles + ' botol terjual · stok ' + L.botolanStockOf(state, p.name) + ' botol · terkumpul ' + rp(p.deposited) + ' · sudah diserahkan ' + rp(p.handed) + '</span></div></div>' +
         '<div class="kv"><span>Harus diserahkan</span><b style="color:' + (p.owed > 0 ? 'var(--red)' : 'var(--green)') + '">' + rp(p.owed) + '</b></div>' +
-        (p.owed > 0 ? '<div class="actions"><button class="btn btn-teal btn-small" data-act="botolan-serah" data-name="' + esc(p.name) + '">🤝 Serahkan ke ' + esc(p.name) + '</button></div>' : '<p class="muted">✅ Sudah lunas diserahkan.</p>') + '</div>';
+        '<div class="actions">' + (p.owed > 0 ? '<button class="btn btn-teal btn-small" data-act="botolan-serah" data-name="' + esc(p.name) + '">🤝 Serahkan ke ' + esc(p.name) + '</button>' : '') +
+        '<button class="btn btn-ghost btn-small" data-act="botolan-stock-name" data-name="' + esc(p.name) + '">🍾 Atur stok</button></div>' +
+        (p.owed > 0 ? '' : '<p class="muted">✅ Sudah lunas diserahkan.</p>') + '</div>';
     }).join('') : '<div class="empty">Belum ada penitip minuman tercatat.</div>') +
     '<h3>Riwayat botolan</h3>' + savingHistory('botolan') + '</section>';
 }
@@ -456,6 +492,32 @@ function viewLaporan() {
     '<p class="muted">Kantong di atas tidak dicampur ke saldo kas warung.</p></div>';
 }
 
+/* ---------- Pembaruan aplikasi ---------- */
+var updateStatusText = '';
+var updateLatestVersion = '';
+function cmpVersion(a, b) {
+  var pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (var i = 0; i < 3; i++) { if ((pa[i]||0) !== (pb[i]||0)) return (pa[i]||0) - (pb[i]||0); }
+  return 0;
+}
+async function checkUpdate() {
+  updateStatusText = 'Memeriksa pembaruan…'; render();
+  try {
+    var r = await fetch('https://raw.githubusercontent.com/DLxmt/dl-buku-warung/main/package.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    var j = await r.json();
+    updateLatestVersion = String(j.version || '');
+    if (updateLatestVersion && cmpVersion(updateLatestVersion, APP_VERSION) > 0) {
+      updateStatusText = '🎉 Ada versi baru ' + updateLatestVersion + ' (versi kamu ' + APP_VERSION + '). Ketuk tombol di bawah untuk membuka halaman unduhnya, lalu pasang menimpa aplikasi ini — datamu tetap aman.';
+    } else {
+      updateStatusText = '✅ Sudah versi terbaru (' + APP_VERSION + ').';
+    }
+  } catch (e) {
+    updateStatusText = 'Tidak bisa memeriksa pembaruan. Periksa koneksi internet, lalu coba lagi.';
+  }
+  render();
+}
+
 /* ---------- Data & Pengembang ---------- */
 function viewData() {
   var lastBackup = '';
@@ -474,7 +536,16 @@ function viewData() {
       (syncMeta.lastSyncAt ? '<div class="kv"><span>Sinkron terakhir</span><b>' + esc(new Date(syncMeta.lastSyncAt).toLocaleString('id-ID')) + '</b></div>' : '<p class="muted">Belum pernah sinkron dari perangkat ini.</p>');
   }
   if (syncStatusText) syncHtml += '<p class="muted">' + esc(syncStatusText) + '</p>';
-  return '<h2 class="section">Google Drive</h2>' +
+  return '<h2 class="section">Pengaturan aplikasi</h2>' +
+    '<div class="card"><h3 style="margin:0 0 8px">🔄 Pembaruan</h3>' +
+    '<div class="kv"><span>Versi terpasang</span><b>' + APP_VERSION + '</b></div>' +
+    (updateLatestVersion ? '<div class="kv"><span>Versi terbaru</span><b>' + esc(updateLatestVersion) + '</b></div>' : '') +
+    '<div class="actions"><button class="btn btn-blue btn-small" data-act="check-update">🔍 Cek update</button>' +
+    (updateLatestVersion && cmpVersion(updateLatestVersion, APP_VERSION) > 0 ? '<button class="btn btn-green btn-small" data-act="open-update">⬇️ Buka halaman update</button>' : '') +
+    '</div>' +
+    (updateStatusText ? '<p class="muted">' + esc(updateStatusText) + '</p>' : '<p class="muted">Ketuk Cek update untuk melihat apakah ada versi Buku Warung yang lebih baru.</p>') +
+    '</div>' +
+    '<h2 class="section">Google Drive</h2>' +
     '<div class="card"><h3 style="margin:0 0 8px">Sinkron otomatis</h3>' + syncHtml + '</div>' +
     '<div class="card"><h3 style="margin:0 0 8px">Backup & restore manual</h3>' +
     '<p class="muted">Backup semua catatan ke Google Drive, atau restore dari file backup di Drive. Tanpa login tambahan — memakai aplikasi Google Drive yang sudah ada di HP ini.</p>' +
@@ -494,10 +565,10 @@ function viewData() {
     '<input type="file" id="fileJsonReplace" accept=".json,application/json" hidden>' +
     '<input type="file" id="fileCsv" accept=".csv,text/csv" hidden></div>' +
     '<h2 class="section">Pengembang</h2>' +
-    '<div class="card devcard"><div class="ic">☕</div><h3>Buku Warung</h3>' +
+    '<div class="card devcard"><img class="devlogo" src="assets/icon.png" alt="Logo Buku Warung"><h3>Buku Warung</h3>' +
     '<p>Versi ' + APP_VERSION + '</p>' +
-    '<p><b>Aplikasi ini dibuat &amp; dikembangkan oleh Mamat.</b></p>' +
-    '<p class="muted">Catatan keluar-masuk, daftar bon, dan celengan warung kopi. Data tersimpan offline di perangkat ini.</p></div>' +
+    '<p><b>Buku catatan digital untuk usaha yang rapi dan tenang.</b></p>' +
+    '<p class="muted">Catat uang masuk-keluar per pagi, sore, dan malam; pantau bon pelanggan sampai lunas; pisahkan celengan harian, uang rokok, dan titipan botolan; lihat stok rokok &amp; botolan sekilas; lalu cadangkan semuanya ke Google Drive dengan sinkron otomatis. Cepat dicatat, jelas dibaca, aman tersimpan — bahkan saat offline.</p></div>' +
     '<div class="card"><div class="kv"><span>Nama aplikasi</span><b>Buku Warung</b></div>' +
     '<div class="kv"><span>Versi</span><b>' + APP_VERSION + '</b></div>' +
     '<div class="kv"><span>Pengembang</span><b>Mamat</b></div></div>';
@@ -530,6 +601,11 @@ function fSelect(name, label, options, value) {
 function fSwitch(name, label, hint, checked) {
   return '<label class="switchrow"><input type="checkbox" name="' + name + '"' + (checked ? ' checked' : '') + '><span>' + label + '<small>' + hint + '</small></span></label>';
 }
+function fShift(value) {
+  return '<label class="f">Waktu penjualan</label><select name="shift">' + L.SHIFTS.map(function (sh) {
+    return '<option value="' + sh + '"' + (sh === value ? ' selected' : '') + '>' + L.SHIFT_LABELS[sh] + '</option>';
+  }).join('') + '</select><p class="muted" style="margin:4px 2px 0">Otomatis mengikuti jam sekarang, bisa diganti.</p>';
+}
 function formData() {
   var fd = new FormData(document.getElementById('sheetForm')), out = {};
   fd.forEach(function (v, k) { out[k] = v; });
@@ -543,11 +619,12 @@ function txForm(type, existing) {
     fAmount('amount', 'Jumlah (Rp)', existing && existing.amount) +
     fSelect('category', 'Kategori', cats, existing && existing.category) +
     fSelect('method', 'Metode pembayaran', L.METHODS, existing && existing.method) +
+    fShift(existing ? L.normShift(existing) : L.shiftNow()) +
     fDate('date', existing && existing.date) + fText('note', 'Catatan', existing && existing.note, 'boleh kosong'),
     function () {
       var d = formData();
-      if (existing) { Object.assign(existing, { amount: Math.abs(L.num(d.amount)), category: d.category, method: d.method, date: d.date, note: d.note }); }
-      else L.addTx(state, { type: type, amount: d.amount, category: d.category, method: d.method, date: d.date, note: d.note });
+      if (existing) { Object.assign(existing, { amount: Math.abs(L.num(d.amount)), category: d.category, method: d.method, date: d.date, shift: d.shift, note: d.note }); }
+      else L.addTx(state, { type: type, amount: d.amount, category: d.category, method: d.method, date: d.date, shift: d.shift, note: d.note });
       done(type === 'in' ? 'Uang masuk tercatat.' : 'Uang keluar tercatat.');
     });
 }
@@ -679,19 +756,58 @@ document.addEventListener('click', function (ev) {
     fSwitch('recordCash', 'Catat juga ke kas warung', 'Awalnya mati: uangnya masuk kantong Uang Rokok. Nyalakan hanya kalau mau sekalian tercatat di kas.', false),
     function (d) {
       var rr = L.rokokEntry(state, 'jual', d.amount, { batang: d.batang, recordCash: !!d.recordCash, date: d.date, note: d.note });
-      if (!rr.ok) { toast(rr.error); return; } done('Penjualan rokok tercatat. Saldo rokok ' + rp(rr.balance) + '.');
+      if (!rr.ok) { toast(rr.error); return; } done('Penjualan rokok tercatat. Stok ' + rr.stock + ' batang.' + (rr.warning ? ' ⚠️ ' + rr.warning : ''));
     });
   else if (act === 'rokok-stok') pocketAmountForm('Beli stok rokok', 'Harga beli stok (Rp)',
-    '<label class="f">Jumlah bungkus (boleh kosong)</label><input name="bungkus" type="number" inputmode="numeric" min="0">' +
+    '<label class="f">Jumlah bungkus</label><input name="bungkus" type="number" inputmode="numeric" min="0">' +
+    '<label class="f">Isi per bungkus (batang)</label><input name="batangPerBungkus" type="number" inputmode="numeric" min="1" value="' + state.stock.rokokPerBungkus + '">' +
     fSwitch('recordCash', 'Catat juga sebagai uang keluar kas', 'Awalnya mati: pembelian mengurangi kantong Uang Rokok. Nyalakan hanya kalau uangnya dari kas warung.', false),
     function (d) {
-      var rr = L.rokokEntry(state, 'stok', d.amount, { bungkus: d.bungkus, recordCash: !!d.recordCash, date: d.date, note: d.note });
-      if (!rr.ok) { toast(rr.error); return; } done('Stok rokok tercatat. Saldo rokok ' + rp(rr.balance) + '.');
+      var rr = L.rokokEntry(state, 'stok', d.amount, { bungkus: d.bungkus, batangPerBungkus: d.batangPerBungkus, recordCash: !!d.recordCash, date: d.date, note: d.note });
+      if (!rr.ok) { toast(rr.error); return; } done('Stok rokok tercatat: ' + rr.stock + ' batang. Saldo rokok ' + rp(rr.balance) + '.');
     });
   else if (act === 'rokok-ambil') pocketAmountForm('Ambil uang rokok', 'Jumlah diambil (Rp)', '', function (d) {
     var rr = L.rokokEntry(state, 'ambil', d.amount, { date: d.date, note: d.note });
     if (!rr.ok) { toast(rr.error); return; } done('Uang rokok diambil. Sisa ' + rp(rr.balance) + '.');
   });
+  else if (act === 'rokok-manual') pocketAmountForm('Tambah manual uang rokok', 'Jumlah ditambah (Rp)', '', function (d) {
+    var rr = L.rokokEntry(state, 'manual', d.amount, { date: d.date, note: d.note });
+    if (!rr.ok) { toast(rr.error); return; } done('Uang rokok bertambah. Saldo ' + rp(rr.balance) + '.');
+  });
+  else if (act === 'rokok-stock-plus' || act === 'rokok-stock-minus') {
+    var adj = L.adjustRokokStock(state, act === 'rokok-stock-plus' ? 1 : -1);
+    save(); render(); toast('Stok rokok ' + adj.stock + ' batang.' + (adj.clamped ? ' ⚠️ Stok tidak bisa minus.' : ''));
+  }
+  else if (act === 'rokok-stock-set') openSheet('Atur stok rokok',
+    '<label class="f">Stok rokok sekarang (batang)</label><input name="stock" type="number" inputmode="numeric" min="0" required value="' + state.stock.rokokBatang + '">' +
+    '<label class="f">Isi per bungkus (batang)</label><input name="per" type="number" inputmode="numeric" min="1" value="' + state.stock.rokokPerBungkus + '">',
+    function () { var d = formData(); state.stock.rokokPerBungkus = Math.max(1, L.num(d.per) || 12); L.setRokokStock(state, d.stock); done('Stok rokok ' + state.stock.rokokBatang + ' batang.'); });
+  else if (act === 'botolan-manual') openSheet('Tambah manual botolan',
+    fText('name', 'Nama penitip', '', 'mis. Pak Haji', true) +
+    fAmount('amount', 'Uang ditambah untuk penitip (Rp)') +
+    '<label class="f">Botol terjual (boleh kosong)</label><input name="bottles" type="number" inputmode="numeric" min="0">' +
+    fDate('date') + fText('note', 'Catatan', '', 'boleh kosong'),
+    function () {
+      var d = formData();
+      var rr = L.botolanDeposit(state, d.name, d.amount, { bottles: d.bottles, date: d.date, note: d.note, manual: true });
+      if (!rr.ok) { toast(rr.error); return; }
+      done('Botolan ' + d.name + ' bertambah. Stok ' + rr.stock + ' botol.' + (rr.warning ? ' ⚠️ ' + rr.warning : ''));
+    });
+  else if (act === 'botolan-stock-plus' || act === 'botolan-stock-minus') {
+    var names = Object.keys(state.stock.botolan);
+    L.botolanOwed(state).forEach(function (x) { if (names.indexOf(x.name) < 0) names.push(x.name); });
+    if (names.length === 1) {
+      var adjB = L.adjustBotolanStock(state, names[0], act === 'botolan-stock-plus' ? 1 : -1);
+      save(); render(); toast('Stok botolan ' + names[0] + ': ' + adjB.stock + ' botol.' + (adjB.clamped ? ' ⚠️ Stok tidak bisa minus.' : ''));
+    } else toast('Stok botolan diatur per penitip: ketuk Atur stok di kartu penitipnya.');
+  }
+  else if (act === 'botolan-stock-set' || act === 'botolan-stock-name') {
+    var preset = el.getAttribute('data-name') || '';
+    openSheet('Atur stok botolan',
+      fText('name', 'Nama penitip', preset, 'mis. Pak Haji', true) +
+      '<label class="f">Stok botol sekarang</label><input name="stock" type="number" inputmode="numeric" min="0" required value="' + (preset ? L.botolanStockOf(state, preset) : 0) + '">',
+      function () { var d = formData(); var v = L.setBotolanStock(state, d.name, d.stock); done('Stok botolan ' + d.name + ': ' + v + ' botol.'); });
+  }
   else if (act === 'botolan-setor') openSheet('Setoran penitip minuman',
     fText('name', 'Nama penitip', '', 'mis. Pak Haji', true) +
     fAmount('amount', 'Uang terkumpul untuk penitip (Rp)') +
@@ -701,7 +817,7 @@ document.addEventListener('click', function (ev) {
     function () {
       var d = formData();
       var rr = L.botolanDeposit(state, d.name, d.amount, { bottles: d.bottles, date: d.date, note: d.note });
-      if (!rr.ok) { toast(rr.error); return; } done('Setoran ' + d.name + ' tercatat di Celengan Botolan.');
+      if (!rr.ok) { toast(rr.error); return; } done('Setoran ' + d.name + ' tercatat. Stok ' + rr.stock + ' botol.' + (rr.warning ? ' ⚠️ ' + rr.warning : ''));
     });
   else if (act === 'botolan-serah') {
     var name = el.getAttribute('data-name');
@@ -735,6 +851,8 @@ document.addEventListener('click', function (ev) {
     });
   }
   else if (act === 'drive-restore') document.getElementById('fileDriveRestore').click();
+  else if (act === 'check-update') checkUpdate();
+  else if (act === 'open-update') window.open('https://github.com/DLxmt/dl-buku-warung/actions', '_blank');
   else if (act === 'drive-connect') connectDrive();
   else if (act === 'drive-sync-now') syncNow('manual');
   else if (act === 'drive-disconnect') disconnectDrive();

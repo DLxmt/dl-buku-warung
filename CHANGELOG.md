@@ -1,5 +1,20 @@
 # Catatan Perubahan
 
+## 0.3.0 — 24 Desember 2026
+
+- Hasil penjualan hari ini terpisah kanan-kiri: kiri Pagi, kanan Sore + Malam (tab Kas; ringkasan di Beranda). Transaksi punya waktu pagi/sore/malam, otomatis dari jam, bisa diganti; data lama tanpa waktu dianggap pagi.
+- Tampilan bon lebih ringkas: satu baris ringkasan, sisa menonjol, tombol lebih kecil.
+- Menu Celengan: tombol ＋ Tambah manual untuk Celengan Harian, Uang Rokok, dan Celengan Botolan per penitip.
+- Stok rokok (batang + bungkus) dan stok botolan (total + per penitip) tertera, bisa diatur manual, otomatis berubah saat jual/beli, tidak bisa minus (peringatan bila kurang), ikut cadangan & sinkron.
+- Logo aplikasi baru di ikon, splash, header, dan halaman Pengembang (menggantikan cangkir).
+- Teks Pengembang diperbarui, lebih menarik, tanpa kalimat lama.
+- Fitur **Cek update** di Pengaturan aplikasi (tab Data): memeriksa versi terbaru dari repo GitHub dan membuka halaman unduh bila ada versi baru.
+- Optimasi ukuran APK: arm64-v8a saja, minify + shrink resources dengan aturan keep Capacitor/plugin/AppAuth.
+
+## 0.2.1 — 24 Desember 2026
+
+- Perbaikan login Google Error 400 invalid_request: redirect OAuth diganti ke skema reverse Client ID (`com.googleusercontent.apps.703450052661-bcg59nv59c9p06s321svo43ou0d6isjl:/oauth2redirect`) di app.js dan appAuthRedirectScheme AndroidManifest, sesuai syarat OAuth client Android Google. Fitur lain sama dengan 0.2.0.
+
 ## 0.2.0 — 24 Desember 2026
 
 - **Sinkron otomatis Google Drive**: login Google sekali (OAuth2 authorization code + PKCE via plugin `@capacitor-community/generic-oauth2` 7.1.0, scope `drive.appdata`), refresh token disimpan lokal dan access token diperbarui otomatis. File tunggal `buku-warung-sync.json` di folder khusus aplikasi Drive berisi state lengkap + metadata `updatedAt`/`deviceId`. Upload otomatis ter-debounce ±3 detik sesudah setiap perubahan data; saat aplikasi dibuka dan saat kembali online versi Drive yang lebih baru diterapkan; konflik dua sisi dimenangkan versi lebih baru dengan pemberitahuan dan salinan lokal sebelum ditimpa. UI tab Data: status terhubung + email, toggle Sinkron otomatis, waktu sinkron terakhir, tombol Hubungkan/Sinkron sekarang/Putuskan, pesan error Bahasa Indonesia. Backup/restore manual 0.1.1 tetap ada.

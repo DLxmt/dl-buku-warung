@@ -117,4 +117,49 @@ check('sinkron: konflik, yang lebih baru menang', () => {
   assert.strictEqual(S.decideSync({ localUpdatedAt: '2026-12-24T03:00:00Z', lastSyncedUpdatedAt: '2026-12-24T02:00:00Z', remoteUpdatedAt: '2026-12-24T05:00:00Z', hasRemote: true }), 'conflict-remote');
 });
 
+// Shift pagi/sore/malam
+check('shift: batas jam pagi/sore/malam', () => {
+  assert.strictEqual(L.shiftForHour(4), 'pagi'); assert.strictEqual(L.shiftForHour(11), 'pagi');
+  assert.strictEqual(L.shiftForHour(12), 'sore'); assert.strictEqual(L.shiftForHour(17), 'sore');
+  assert.strictEqual(L.shiftForHour(18), 'malam'); assert.strictEqual(L.shiftForHour(3), 'malam');
+});
+check('hasil penjualan per shift + data lama tanpa shift', () => {
+  const st = L.normalizeState({ transactions: [
+    { type: 'in', category: 'Penjualan kopi', amount: 10000, date: '2026-12-24' },
+    { type: 'in', category: 'Penjualan kopi', amount: 20000, date: '2026-12-24', shift: 'malam' },
+    { type: 'out', category: 'Bahan baku', amount: 5000, date: '2026-12-24', shift: 'pagi' }
+  ], bons: [{ nama: 'Pak us', total: 10000, dibayar: 0 }] });
+  const by = L.salesByShift(st, '2026-12-24');
+  assert.strictEqual(by.pagi.total, 10000); assert.strictEqual(by.malam.total, 20000); assert.strictEqual(by.sore.total, 0);
+  assert.strictEqual(L.totalUnpaid(st), 10000, 'bon lama tetap terbaca');
+  assert.strictEqual(st.stock.rokokBatang, 0, 'stok default untuk data lama');
+});
+
+// Stok rokok & botolan
+check('stok rokok: beli bungkus nambah, jual batang ngurang, tidak minus', () => {
+  const st = L.emptyState();
+  L.rokokEntry(st, 'stok', 30000, { bungkus: 2, batangPerBungkus: 12, date: '2026-12-24' });
+  assert.strictEqual(st.stock.rokokBatang, 24);
+  const r = L.rokokEntry(st, 'jual', 10000, { batang: 5, date: '2026-12-24' });
+  assert.strictEqual(r.stock, 19);
+  const over = L.rokokEntry(st, 'jual', 10000, { batang: 99, date: '2026-12-24' });
+  assert.strictEqual(over.stock, 0); assert.ok(over.warning, 'peringatan stok kurang');
+  assert.strictEqual(L.adjustRokokStock(st, -1).clamped, true);
+  L.setRokokStock(st, 7); assert.strictEqual(st.stock.rokokBatang, 7);
+  const manual = L.rokokEntry(st, 'manual', 15000, { date: '2026-12-24' });
+  assert.strictEqual(manual.ok, true);
+});
+check('stok botolan per penitip + manual + tidak minus', () => {
+  const st = L.emptyState();
+  L.setBotolanStock(st, 'Pak Haji', 20);
+  const d = L.botolanDeposit(st, 'Pak Haji', 30000, { bottles: 6, date: '2026-12-24' });
+  assert.strictEqual(d.stock, 14);
+  const m = L.botolanDeposit(st, 'Pak Haji', 10000, { bottles: 99, date: '2026-12-24', manual: true });
+  assert.strictEqual(m.stock, 0); assert.ok(m.warning);
+  assert.strictEqual(L.botolanOwed(st)[0].owed, 40000);
+  assert.strictEqual(L.botolanStockTotal(st), 0);
+  const round = L.normalizeState(JSON.parse(JSON.stringify(st)));
+  assert.strictEqual(round.stock.botolan['Pak Haji'], 0, 'stok ikut cadangan/sinkron');
+});
+
 console.log('\nSemua ' + passed + ' tes logika lulus.');

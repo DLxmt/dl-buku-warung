@@ -72,3 +72,25 @@ label.f{display:block;margin:12px 0 4px;font-weight:700;font-size:14px}
 .devcard{text-align:center;padding:28px 20px;background:linear-gradient(160deg,#eff6ff,#dbeafe);border-color:#bfdbfe}
 .devcard .ic{font-size:42px}.devcard h3{margin:8px 0 4px;font-size:19px}.devcard p{margin:4px 0}
 @media (max-width:380px){.brand h1{font-size:16px}.top-balance strong{font-size:14px}.hero .big{font-size:26px}}
+
+/* 0.3.0: shift pagi/sore/malam, bon ringkas, stok, logo pengembang */
+.shift-board{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+.shift-right{display:grid;gap:12px}
+.shift-col{border:1px solid var(--line);border-radius:18px;padding:12px;background:var(--card)}
+.shift-pagi{background:#fff7ed;border-color:#fed7aa}.shift-sore{background:#fdf2f8;border-color:#fbcfe8}.shift-malam{background:#eef2ff;border-color:#c7d2fe}
+.shift-head{display:flex;justify-content:space-between;gap:8px;font-weight:800;margin-bottom:6px}
+.shift-item{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid rgba(15,23,42,.07);font-size:13px}
+.shift-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shift-item small{display:block;color:var(--muted);font-size:11px}
+.shift-summary{margin:0}.shift-totals{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.shift-totals span{background:var(--blue-soft);border-radius:12px;padding:9px;font-size:12px}.shift-totals b{display:block;font-size:14px;margin-top:2px}
+@media (max-width:520px){.shift-board{grid-template-columns:1fr}}
+.bon-compact{padding:12px 14px;margin:8px 0;border-radius:16px}
+.avatar-sm{width:34px;height:34px;border-radius:11px;font-size:15px}
+.bon-line{display:flex;justify-content:space-between;gap:10px;margin-top:8px;font-size:13px}
+.bon-sisa{font-weight:800;font-size:16px;white-space:nowrap}
+.progress-sm{height:6px;margin:7px 0 2px}
+.actions-sm{margin-top:8px}.actions-sm .btn-small{min-height:38px;padding:7px 10px}
+.stock-row{display:flex;align-items:center;gap:8px;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:10px 12px;margin-top:12px}
+.stock-row .grow b{display:block}.stock-row .btn-small{min-height:38px;padding:7px 10px;flex:none}
+.devlogo{width:92px;height:92px;border-radius:24px;object-fit:cover}
