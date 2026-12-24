@@ -1,0 +1,57 @@
+name: Build APK Debug
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Siapkan JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Siapkan Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Pasang platform Android 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Instal dependensi
+        run: npm ci
+
+      - name: Uji logika uang
+        run: npm run check
+
+      - name: Sinkronkan Capacitor ke Android
+        run: npx cap sync android
+
+      - name: Build APK debug
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Beri nama APK yang jelas
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Buku-Warung-0.1.0-debug.apk
+
+      - name: Unggah APK sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: buku-warung-debug-apk
+          path: Buku-Warung-0.1.0-debug.apk
+          if-no-files-found: error

@@ -1,0 +1,511 @@
+'use strict';
+var L = window.KasLogic;
+var APP_VERSION = '0.1.0';
+var state = load();
+var tab = 'beranda';
+var kasFilter = { q: '', type: 'semua', month: L.todayStr().slice(0, 7) };
+var bonFilter = { q: '', status: 'belum' };
+var reportMonth = L.todayStr().slice(0, 7);
+var sheetSubmit = null;
+
+function load() {
+  try {
+    var raw = localStorage.getItem(L.STORAGE_KEY) || localStorage.getItem('dl-kas-warung-kopi:v1');
+    return L.normalizeState(raw ? JSON.parse(raw) : null);
+  } catch (e) { return L.emptyState(); }
+}
+function save() { try { localStorage.setItem(L.STORAGE_KEY, JSON.stringify(state)); } catch (e) { toast('Penyimpanan penuh, ekspor cadangan sekarang.'); } }
+function rp(n) { return (n < 0 ? '-Rp' : 'Rp') + Math.abs(Math.round(n)).toLocaleString('id-ID'); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtDate(s) {
+  var d = new Date(s + 'T12:00:00');
+  return isNaN(d) ? s : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function toast(msg) {
+  var t = document.getElementById('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(t._h); t._h = setTimeout(function () { t.hidden = true; }, 3200);
+}
+var CAT_COLORS = { 'Penjualan kopi': '#b45309', 'Penjualan lain': '#16a34a', 'Pembayaran bon': '#ea580c', 'Beli biji kopi': '#7c2d12', 'Bahan baku': '#d97706', 'Sewa': '#2563eb', 'Listrik/air': '#eab308', 'Transport': '#0d9488', 'Gaji': '#9333ea', 'Lain-lain': '#78716c' };
+var AV_COLORS = ['#ea580c', '#16a34a', '#2563eb', '#9333ea', '#db2777', '#0d9488', '#d97706', '#dc2626'];
+function avColor(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return AV_COLORS[h % AV_COLORS.length]; }
+function initial(name) { return esc((String(name || '?').trim()[0] || '?').toUpperCase()); }
+
+var TABS = [
+  ['beranda', '🏠', 'Beranda'], ['kas', '💵', 'Kas'], ['bon', '🧾', 'Bon'],
+  ['celengan', '🐷', 'Celengan'], ['laporan', '📊', 'Laporan'], ['data', '⚙️', 'Data']
+];
+function renderNav() {
+  var unpaid = state.bons.filter(function (b) { return L.bonRemaining(b) > 0; }).length;
+  document.getElementById('bottomNav').innerHTML = TABS.map(function (t) {
+    return '<button class="navbtn' + (tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '"><span class="ic">' + t[1] + '</span>' + t[2] +
+      (t[0] === 'bon' && unpaid ? '<span class="navbadge">' + unpaid + '</span>' : '') + '</button>';
+  }).join('');
+}
+function render() {
+  document.getElementById('topBalance').textContent = rp(L.cashBalance(state));
+  document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  renderNav();
+  var v = document.getElementById('view');
+  if (tab === 'beranda') v.innerHTML = viewBeranda();
+  else if (tab === 'kas') v.innerHTML = viewKas();
+  else if (tab === 'bon') v.innerHTML = viewBon();
+  else if (tab === 'celengan') v.innerHTML = viewCelengan();
+  else if (tab === 'laporan') v.innerHTML = viewLaporan();
+  else v.innerHTML = viewData();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- Beranda ---------- */
+function viewBeranda() {
+  var today = L.todayStr(), ym = today.slice(0, 7);
+  var hari = { masuk: 0, keluar: 0 };
+  state.transactions.forEach(function (t) { if (t.date === today) hari[t.type === 'in' ? 'masuk' : 'keluar'] += t.amount; });
+  var bulan = L.monthSummary(state, ym);
+  var streak = L.dailyStreak(state, today);
+  var sudahNabung = state.savings.some(function (s) { return s.pocket === 'harian' && s.type === 'nabung-harian' && s.date === today; });
+  var recent = state.transactions.slice(0, 5);
+  return '' +
+  '<section class="hero"><small>Saldo kas warung</small><div class="big">' + rp(L.cashBalance(state)) + '</div>' +
+    '<div class="hero-row"><div class="hero-stat"><small>⬆ Masuk hari ini</small><strong>' + rp(hari.masuk) + '</strong></div>' +
+    '<div class="hero-stat"><small>⬇ Keluar hari ini</small><strong>' + rp(hari.keluar) + '</strong></div></div>' +
+    '<p style="margin:12px 0 0;opacity:.92">Bulan ini: masuk <b>' + rp(bulan.masuk) + '</b> · keluar <b>' + rp(bulan.keluar) + '</b> · selisih <b>' + rp(bulan.selisih) + '</b></p></section>' +
+  '<div class="quick"><button class="btn btn-green" data-act="tx-new" data-type="in">＋ Uang Masuk</button>' +
+  '<button class="btn btn-red" data-act="tx-new" data-type="out">－ Uang Keluar</button></div>' +
+  '<h2 class="section">Kantong terpisah</h2><div class="grid2">' +
+    pocketCard('p-bon', '🧾', 'Bon belum lunas', rp(L.totalUnpaid(state)), 'bon') +
+    pocketCard('p-harian', '🐷', 'Celengan Harian' + (streak ? ' · 🔥' + streak + ' hari' : ''), rp(L.pocketBalance(state, 'harian')), 'celengan') +
+    pocketCard('p-rokok', '🚬', 'Uang Rokok', rp(L.pocketBalance(state, 'rokok')), 'celengan') +
+    pocketCard('p-botolan', '🍾', 'Celengan Botolan (uang penitip)', rp(L.pocketBalance(state, 'botolan')), 'celengan') +
+  '</div>' +
+  (sudahNabung
+    ? '<div class="card">✅ Celengan Harian hari ini sudah diisi ' + rp(state.settings.dailyTarget) + '.</div>'
+    : '<button class="btn btn-orange" style="width:100%;margin-top:14px" data-act="nabung-hari-ini">🐷 Nabung Hari Ini ' + rp(state.settings.dailyTarget) + '</button>') +
+  '<h2 class="section">Transaksi terakhir</h2>' +
+  (recent.length ? recent.map(txCard).join('') : '<div class="empty">Belum ada transaksi.<br>Ketuk <b>Uang Masuk</b> untuk mulai mencatat.</div>');
+}
+function pocketCard(cls, ic, label, value, goto) {
+  return '<button class="pocket ' + cls + '" data-tab="' + goto + '"><span class="ic">' + ic + '</span><small>' + esc(label) + '</small><strong>' + value + '</strong></button>';
+}
+function txCard(t) {
+  return '<div class="card"><div class="row"><span class="dot" style="background:' + (CAT_COLORS[t.category] || '#78716c') + '"></span>' +
+    '<div class="grow"><b>' + esc(t.category) + '</b><span class="muted">' + fmtDate(t.date) + ' · ' + esc(t.method) + (t.note ? ' · ' + esc(t.note) : '') + '</span></div>' +
+    '<span class="amt ' + t.type + '">' + (t.type === 'in' ? '+' : '−') + rp(t.amount) + '</span></div>' +
+    '<div class="actions"><button class="btn btn-ghost btn-small" data-act="tx-edit" data-id="' + t.id + '">✏️ Edit</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="tx-del" data-id="' + t.id + '">🗑️ Hapus</button></div></div>';
+}
+
+/* ---------- Kas ---------- */
+function viewKas() {
+  var list = state.transactions.filter(function (t) {
+    if (kasFilter.type !== 'semua' && t.type !== kasFilter.type) return false;
+    if (kasFilter.month && t.date.slice(0, 7) !== kasFilter.month) return false;
+    var q = kasFilter.q.toLowerCase();
+    return !q || (t.category + ' ' + t.note + ' ' + t.method).toLowerCase().indexOf(q) >= 0;
+  });
+  var sum = L.monthSummary(state, kasFilter.month || L.todayStr().slice(0, 7));
+  return '<div class="quick"><button class="btn btn-green" data-act="tx-new" data-type="in">＋ Uang Masuk</button>' +
+    '<button class="btn btn-red" data-act="tx-new" data-type="out">－ Uang Keluar</button></div>' +
+    '<div class="searchbar"><input id="kasQ" type="search" placeholder="🔎 Cari kategori / catatan…" value="' + esc(kasFilter.q) + '">' +
+    '<input id="kasMonth" type="month" value="' + esc(kasFilter.month) + '" style="max-width:165px"></div>' +
+    '<div class="chips">' + [['semua', 'Semua'], ['in', '⬆ Masuk'], ['out', '⬇ Keluar']].map(function (c) {
+      return '<button class="chip' + (kasFilter.type === c[0] ? ' on' : '') + '" data-act="kas-filter" data-v="' + c[0] + '">' + c[1] + '</button>';
+    }).join('') + '</div>' +
+    '<div class="card"><div class="kv"><span>Masuk bulan ini</span><b class="amt in">' + rp(sum.masuk) + '</b></div>' +
+    '<div class="kv"><span>Keluar bulan ini</span><b class="amt out">' + rp(sum.keluar) + '</b></div>' +
+    '<div class="kv"><span>Selisih</span><b>' + rp(sum.selisih) + '</b></div></div>' +
+    (list.length ? list.map(txCard).join('') : '<div class="empty">Tidak ada transaksi pada saringan ini.</div>');
+}
+
+/* ---------- Bon ---------- */
+function bonCard(b) {
+  var sisa = L.bonRemaining(b), status = L.bonStatus(b);
+  var pct = b.total > 0 ? Math.min(100, Math.round(b.paid / b.total * 100)) : 100;
+  var badge = status === 'LUNAS' ? 'b-paid' : status === 'DICICIL' ? 'b-part' : 'b-unpaid';
+  return '<div class="card"><div class="row"><span class="avatar" style="background:' + avColor(b.name) + '">' + initial(b.name) + '</span>' +
+    '<div class="grow"><b>' + esc(b.name) + '</b><span class="muted">' + esc(b.detail || 'Bon') + ' · ' + fmtDate(b.date) + (b.note ? ' · ' + esc(b.note) : '') + '</span></div>' +
+    '<span class="badge ' + badge + '">' + status + '</span></div>' +
+    '<div class="progress"><div style="width:' + pct + '%"></div></div>' +
+    '<div class="kv"><span>Total bon</span><b>' + rp(b.total) + '</b></div>' +
+    '<div class="kv"><span>Sudah dibayar</span><b>' + rp(b.paid) + '</b></div>' +
+    '<div class="kv"><span>Sisa bon</span><b style="color:' + (sisa ? 'var(--red)' : 'var(--green)') + '">' + rp(sisa) + '</b></div>' +
+    '<div class="actions">' + (sisa > 0 ? '<button class="btn btn-green btn-small" data-act="bon-pay" data-id="' + b.id + '">💰 Bayar</button>' : '') +
+    '<button class="btn btn-ghost btn-small" data-act="bon-edit" data-id="' + b.id + '">✏️ Edit</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="bon-del" data-id="' + b.id + '">🗑️ Hapus</button></div></div>';
+}
+function viewBon() {
+  var list = state.bons.filter(function (b) {
+    if (bonFilter.status === 'belum' && L.bonRemaining(b) <= 0) return false;
+    if (bonFilter.status === 'lunas' && L.bonRemaining(b) > 0) return false;
+    return !bonFilter.q || b.name.toLowerCase().indexOf(bonFilter.q.toLowerCase()) >= 0;
+  });
+  return '<section class="hero" style="background:linear-gradient(140deg,#dbeafe,#eff6ff);color:#0f172a;box-shadow:none;border:1px solid #bfdbfe"><small>Total bon belum lunas</small>' +
+    '<div class="big">' + rp(L.totalUnpaid(state)) + '</div><small>' + state.bons.filter(function (b) { return L.bonRemaining(b) > 0; }).length + ' pelanggan masih punya sisa bon</small></section>' +
+    '<button class="btn btn-orange" style="width:100%;margin:14px 0" data-act="bon-new">＋ Catat Bon Baru</button>' +
+    '<div class="searchbar"><input id="bonQ" type="search" placeholder="🔎 Cari nama pelanggan…" value="' + esc(bonFilter.q) + '"></div>' +
+    '<div class="chips">' + [['belum', 'Belum lunas'], ['lunas', 'Lunas'], ['semua', 'Semua']].map(function (c) {
+      return '<button class="chip' + (bonFilter.status === c[0] ? ' on' : '') + '" data-act="bon-filter" data-v="' + c[0] + '">' + c[1] + '</button>';
+    }).join('') + '</div>' +
+    (list.length ? list.map(bonCard).join('') : '<div class="empty">Tidak ada bon pada saringan ini.</div>');
+}
+
+/* ---------- Celengan ---------- */
+function savingHistory(pocket) {
+  var list = state.savings.filter(function (s) { return s.pocket === pocket; }).slice(0, 15);
+  if (!list.length) return '<p class="muted">Belum ada riwayat.</p>';
+  var labels = { 'nabung-harian': 'Nabung harian', 'nabung': 'Nabung', 'ambil': 'Ambil', 'jual': 'Penjualan rokok', 'stok': 'Beli stok rokok', 'setoran': 'Setoran penitip', 'serahkan': 'Diserahkan ke penitip' };
+  return list.map(function (s) {
+    var extra = [s.name, s.bottles ? s.bottles + ' botol' : '', s.batang ? s.batang + ' batang' : '', s.bungkus ? s.bungkus + ' bungkus' : '', s.note].filter(Boolean).join(' · ');
+    return '<div class="kv"><span>' + esc(labels[s.type] || s.type) + '<br><small class="muted">' + fmtDate(s.date) + (extra ? ' · ' + esc(extra) : '') + '</small></span>' +
+      '<span><b class="amt ' + (s.amount >= 0 ? 'in' : 'out') + '">' + (s.amount >= 0 ? '+' : '−') + rp(Math.abs(s.amount)) + '</b> ' +
+      '<button class="icon-btn" style="width:34px;height:34px" data-act="saving-del" data-id="' + s.id + '" aria-label="Hapus">🗑️</button></span></div>';
+  }).join('');
+}
+function viewCelengan() {
+  var today = L.todayStr(), ym = today.slice(0, 7);
+  var streak = L.dailyStreak(state, today);
+  var bulanIni = state.savings.filter(function (s) { return s.pocket === 'harian' && s.amount > 0 && s.date.slice(0, 7) === ym; })
+    .reduce(function (sum, s) { return sum + s.amount; }, 0);
+  var sudah = state.savings.some(function (s) { return s.pocket === 'harian' && s.type === 'nabung-harian' && s.date === today; });
+  var penitip = L.botolanOwed(state);
+  return '' +
+  '<section class="card" style="border-top:6px solid var(--green)"><div class="row"><span style="font-size:30px">🐷</span><div class="grow"><b>Celengan Harian</b><span class="muted">Target ' + rp(state.settings.dailyTarget) + '/hari' + (streak ? ' · 🔥 ' + streak + ' hari berturut-turut' : '') + ' · bulan ini ' + rp(bulanIni) + '</span></div><b class="amt in">' + rp(L.pocketBalance(state, 'harian')) + '</b></div>' +
+    '<div class="actions"><button class="btn btn-green btn-small" data-act="nabung-hari-ini" ' + (sudah ? 'disabled style="opacity:.5"' : '') + '>' + (sudah ? '✅ Sudah nabung hari ini' : 'Nabung Hari Ini ' + rp(state.settings.dailyTarget)) + '</button></div>' +
+    '<div class="actions"><button class="btn btn-ghost btn-small" data-act="harian-nabung">Nabung jumlah lain</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="harian-ambil">Ambil tabungan</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="harian-target">🎯 Target</button></div>' + savingHistory('harian') + '</section>' +
+
+  '<section class="card" style="border-top:6px solid var(--purple)"><div class="row"><span style="font-size:30px">🚬</span><div class="grow"><b>Uang Rokok</b><span class="muted">Kantong terpisah dari kas warung</span></div><b class="amt" style="color:var(--purple)">' + rp(L.pocketBalance(state, 'rokok')) + '</b></div>' +
+    '<div class="actions"><button class="btn btn-purple btn-small" data-act="rokok-jual">＋ Penjualan rokok</button>' +
+    '<button class="btn btn-pink btn-small" data-act="rokok-stok">－ Beli stok</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="rokok-ambil">Ambil uang</button></div>' + savingHistory('rokok') + '</section>' +
+
+  '<section class="card" style="border-top:6px solid var(--teal)"><div class="row"><span style="font-size:30px">🍾</span><div class="grow"><b>Celengan Botolan</b><span class="muted">Uang setoran penitip minuman — bukan uang kas warung</span></div><b class="amt" style="color:var(--teal)">' + rp(L.pocketBalance(state, 'botolan')) + '</b></div>' +
+    '<div class="actions"><button class="btn btn-teal btn-small" data-act="botolan-setor">＋ Catat setoran penitip</button></div>' +
+    (penitip.length ? penitip.map(function (p) {
+      return '<div class="card" style="margin:10px 0"><div class="row"><span class="avatar" style="background:' + avColor(p.name) + '">' + initial(p.name) + '</span>' +
+        '<div class="grow"><b>' + esc(p.name) + '</b><span class="muted">' + p.bottles + ' botol terjual · terkumpul ' + rp(p.deposited) + ' · sudah diserahkan ' + rp(p.handed) + '</span></div></div>' +
+        '<div class="kv"><span>Harus diserahkan</span><b style="color:' + (p.owed > 0 ? 'var(--red)' : 'var(--green)') + '">' + rp(p.owed) + '</b></div>' +
+        (p.owed > 0 ? '<div class="actions"><button class="btn btn-teal btn-small" data-act="botolan-serah" data-name="' + esc(p.name) + '">🤝 Serahkan ke ' + esc(p.name) + '</button></div>' : '<p class="muted">✅ Sudah lunas diserahkan.</p>') + '</div>';
+    }).join('') : '<div class="empty">Belum ada penitip minuman tercatat.</div>') +
+    '<h3>Riwayat botolan</h3>' + savingHistory('botolan') + '</section>';
+}
+
+/* ---------- Laporan ---------- */
+function viewLaporan() {
+  var sum = L.monthSummary(state, reportMonth);
+  var days = [], max = 1, i, d;
+  for (i = 6; i >= 0; i--) {
+    d = new Date(); d.setDate(d.getDate() - i);
+    var ds = L.todayStr(d), net = 0;
+    state.transactions.forEach(function (t) { if (t.date === ds) net += t.type === 'in' ? t.amount : -t.amount; });
+    days.push({ label: d.toLocaleDateString('id-ID', { weekday: 'short' }), net: net });
+    max = Math.max(max, Math.abs(net));
+  }
+  var byCat = {}, byMethod = {};
+  state.transactions.forEach(function (t) {
+    if (t.date.slice(0, 7) !== reportMonth) return;
+    byCat[t.category] = (byCat[t.category] || 0) + (t.type === 'in' ? t.amount : -t.amount);
+    byMethod[t.method] = (byMethod[t.method] || 0) + (t.type === 'in' ? t.amount : -t.amount);
+  });
+  function kvList(map) {
+    var keys = Object.keys(map).sort(function (a, b) { return Math.abs(map[b]) - Math.abs(map[a]); });
+    return keys.length ? keys.map(function (k) {
+      return '<div class="kv"><span><span class="dot" style="display:inline-block;background:' + (CAT_COLORS[k] || '#0d9488') + '"></span> ' + esc(k) + '</span><b class="amt ' + (map[k] >= 0 ? 'in' : 'out') + '">' + rp(map[k]) + '</b></div>';
+    }).join('') : '<p class="muted">Belum ada data bulan ini.</p>';
+  }
+  return '<div class="searchbar"><input id="reportMonth" type="month" value="' + esc(reportMonth) + '"></div>' +
+    '<section class="hero"><small>Ringkasan bulan ini</small><div class="big">' + rp(sum.selisih) + '</div>' +
+    '<div class="hero-row"><div class="hero-stat"><small>⬆ Masuk</small><strong>' + rp(sum.masuk) + '</strong></div>' +
+    '<div class="hero-stat"><small>⬇ Keluar</small><strong>' + rp(sum.keluar) + '</strong></div></div></section>' +
+    '<h2 class="section">Selisih kas 7 hari terakhir</h2><div class="card"><div class="bars">' +
+    days.map(function (x) {
+      return '<div class="barcol"><div class="bar' + (x.net < 0 ? ' neg' : '') + '" style="height:' + Math.max(4, Math.round(Math.abs(x.net) / max * 92)) + 'px" title="' + rp(x.net) + '"></div>' + esc(x.label) + '<br>' + rp(x.net) + '</div>';
+    }).join('') + '</div></div>' +
+    '<h2 class="section">Per kategori (bulan ini)</h2><div class="card">' + kvList(byCat) + '</div>' +
+    '<h2 class="section">Per metode pembayaran (bulan ini)</h2><div class="card">' + kvList(byMethod) + '</div>' +
+    '<h2 class="section">Di luar saldo kas</h2><div class="card">' +
+    '<div class="kv"><span>🧾 Bon belum lunas</span><b>' + rp(L.totalUnpaid(state)) + '</b></div>' +
+    '<div class="kv"><span>🐷 Celengan Harian</span><b>' + rp(L.pocketBalance(state, 'harian')) + '</b></div>' +
+    '<div class="kv"><span>🚬 Uang Rokok</span><b>' + rp(L.pocketBalance(state, 'rokok')) + '</b></div>' +
+    '<div class="kv"><span>🍾 Celengan Botolan (uang penitip)</span><b>' + rp(L.pocketBalance(state, 'botolan')) + '</b></div>' +
+    '<p class="muted">Kantong di atas tidak dicampur ke saldo kas warung.</p></div>';
+}
+
+/* ---------- Data & Pengembang ---------- */
+function viewData() {
+  return '<h2 class="section">Cadangan & pindah data</h2>' +
+    '<div class="card"><p class="muted">Ekspor cadangan JSON berisi semua catatan: kas, bon, Celengan Harian, Uang Rokok, Celengan Botolan, dan target harian. Simpan file ini baik-baik — ini satu-satunya cadangan datamu.</p>' +
+    '<div class="actions"><button class="btn btn-blue btn-small" data-act="export-json">⬇️ Ekspor cadangan JSON</button>' +
+    '<button class="btn btn-teal btn-small" data-act="export-csv">⬇️ Ekspor CSV kas</button></div>' +
+    '<div class="actions"><button class="btn btn-ghost btn-small" data-act="import-json-merge">⬆️ Impor JSON (gabung)</button>' +
+    '<button class="btn btn-ghost btn-small" data-act="import-json-replace">⬆️ Impor JSON (ganti semua)</button></div>' +
+    '<div class="actions"><button class="btn btn-ghost btn-small" data-act="import-csv">⬆️ Impor CSV kas</button></div>' +
+    '<input type="file" id="fileJsonMerge" accept=".json,application/json" hidden>' +
+    '<input type="file" id="fileJsonReplace" accept=".json,application/json" hidden>' +
+    '<input type="file" id="fileCsv" accept=".csv,text/csv" hidden></div>' +
+    '<h2 class="section">Pengembang</h2>' +
+    '<div class="card devcard"><div class="ic">☕</div><h3>Buku Warung</h3>' +
+    '<p>Versi ' + APP_VERSION + '</p>' +
+    '<p><b>Aplikasi ini dibuat &amp; dikembangkan oleh Mamat.</b></p>' +
+    '<p class="muted">Catatan keluar-masuk, daftar bon, dan celengan warung kopi. Data tersimpan offline di perangkat ini.</p></div>' +
+    '<div class="card"><div class="kv"><span>Nama aplikasi</span><b>Buku Warung</b></div>' +
+    '<div class="kv"><span>Versi</span><b>' + APP_VERSION + '</b></div>' +
+    '<div class="kv"><span>Pengembang</span><b>Mamat</b></div></div>';
+}
+
+/* ---------- Sheet / formulir ---------- */
+function openSheet(title, html, onSubmit) {
+  document.getElementById('sheetTitle').textContent = title;
+  document.getElementById('sheetForm').innerHTML = html +
+    '<button class="btn btn-orange" style="width:100%;margin-top:18px" type="submit">💾 Simpan</button>';
+  document.getElementById('sheetWrap').hidden = false;
+  sheetSubmit = onSubmit;
+}
+function closeSheet() { document.getElementById('sheetWrap').hidden = true; sheetSubmit = null; }
+function fAmount(name, label, value) {
+  return '<label class="f">' + label + '</label><input name="' + name + '" type="number" inputmode="numeric" min="0" step="500" required value="' + (value || '') + '" placeholder="0">' +
+    '<div class="quick-amts">' + [5000, 10000, 20000, 50000, 100000].map(function (a) {
+      return '<button type="button" data-quick="' + a + '" data-target="' + name + '">' + rp(a) + '</button>';
+    }).join('') + '</div>';
+}
+function fText(name, label, value, ph, required) {
+  return '<label class="f">' + label + '</label><input name="' + name + '" type="text" value="' + esc(value || '') + '" placeholder="' + esc(ph || '') + '"' + (required ? ' required' : '') + '>';
+}
+function fDate(name, value) { return '<label class="f">Tanggal</label><input name="' + name + '" type="date" value="' + (value || L.todayStr()) + '" required>'; }
+function fSelect(name, label, options, value) {
+  return '<label class="f">' + label + '</label><select name="' + name + '">' + options.map(function (o) {
+    return '<option' + (o === value ? ' selected' : '') + '>' + esc(o) + '</option>';
+  }).join('') + '</select>';
+}
+function fSwitch(name, label, hint, checked) {
+  return '<label class="switchrow"><input type="checkbox" name="' + name + '"' + (checked ? ' checked' : '') + '><span>' + label + '<small>' + hint + '</small></span></label>';
+}
+function formData() {
+  var fd = new FormData(document.getElementById('sheetForm')), out = {};
+  fd.forEach(function (v, k) { out[k] = v; });
+  return out;
+}
+function done(msg) { save(); closeSheet(); render(); toast(msg); }
+
+function txForm(type, existing) {
+  var cats = type === 'in' ? L.CATEGORIES_IN : L.CATEGORIES_OUT;
+  openSheet(existing ? 'Edit transaksi' : (type === 'in' ? 'Uang Masuk' : 'Uang Keluar'),
+    fAmount('amount', 'Jumlah (Rp)', existing && existing.amount) +
+    fSelect('category', 'Kategori', cats, existing && existing.category) +
+    fSelect('method', 'Metode pembayaran', L.METHODS, existing && existing.method) +
+    fDate('date', existing && existing.date) + fText('note', 'Catatan', existing && existing.note, 'boleh kosong'),
+    function () {
+      var d = formData();
+      if (existing) { Object.assign(existing, { amount: Math.abs(L.num(d.amount)), category: d.category, method: d.method, date: d.date, note: d.note }); }
+      else L.addTx(state, { type: type, amount: d.amount, category: d.category, method: d.method, date: d.date, note: d.note });
+      done(type === 'in' ? 'Uang masuk tercatat.' : 'Uang keluar tercatat.');
+    });
+}
+function bonForm(existing) {
+  openSheet(existing ? 'Edit bon' : 'Catat Bon Baru',
+    fText('name', 'Nama pelanggan', existing && existing.name, 'mis. Budi', true) +
+    fText('detail', 'Rincian pesanan', existing && existing.detail, 'mis. 2 kopi + 1 gorengan') +
+    fAmount('total', 'Total bon (Rp)', existing && existing.total) +
+    fDate('date', existing && existing.date) + fText('note', 'Catatan', existing && existing.note, 'boleh kosong'),
+    function () {
+      var d = formData();
+      if (existing) {
+        existing.name = d.name; existing.detail = d.detail; existing.total = Math.abs(L.num(d.total));
+        existing.date = d.date; existing.note = d.note;
+        if (existing.paid > existing.total) existing.paid = existing.total;
+      } else {
+        state.bons.unshift({ id: L.uid(), name: d.name, detail: d.detail, total: Math.abs(L.num(d.total)), paid: 0, date: d.date, note: d.note, payments: [] });
+      }
+      done('Bon tersimpan.');
+    });
+}
+function bonPayForm(bon) {
+  var sisa = L.bonRemaining(bon);
+  openSheet('Bayar bon ' + bon.name,
+    '<p class="muted">Sisa bon: <b>' + rp(sisa) + '</b>. Isi sebagian untuk cicilan, atau penuh untuk lunas.</p>' +
+    fAmount('amount', 'Jumlah bayar (Rp)', sisa) +
+    fSelect('method', 'Metode pembayaran', L.METHODS, 'Tunai') + fDate('date') +
+    fSwitch('recordCash', 'Catat juga sebagai uang masuk kas', 'Matikan kalau penjualan ini sudah pernah dicatat, supaya tidak dobel.', true),
+    function () {
+      var d = formData();
+      var r = L.payBon(state, bon.id, d.amount, { recordCash: !!d.recordCash, method: d.method, date: d.date });
+      if (!r.ok) { toast(r.error); return; }
+      done('Pembayaran ' + rp(r.paid) + ' tercatat. Sisa ' + rp(r.remaining) + ' (' + r.status + ').');
+    });
+}
+function pocketAmountForm(title, label, extraHtml, handler) {
+  openSheet(title, fAmount('amount', label) + (extraHtml || '') + fDate('date') + fText('note', 'Catatan', '', 'boleh kosong'),
+    function () { handler(formData()); });
+}
+
+/* ---------- Ekspor / impor ---------- */
+function downloadBlob(filename, text, mime) {
+  var blob = new Blob([text], { type: mime });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+async function exportFile(filename, text, mime) {
+  var cap = window.Capacitor;
+  try {
+    if (cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.Filesystem) {
+      var fs = cap.Plugins.Filesystem;
+      await fs.writeFile({ path: filename, data: text, directory: 'DOCUMENTS', encoding: 'utf8' });
+      var uri = await fs.getUri({ path: filename, directory: 'DOCUMENTS' });
+      if (cap.Plugins.Share) {
+        await cap.Plugins.Share.share({ title: filename, files: [uri.uri] });
+        toast('File ' + filename + ' siap dibagikan/disimpan.');
+        return;
+      }
+      toast('Tersimpan di Dokumen: ' + filename);
+      return;
+    }
+  } catch (e) { /* jatuh ke unduhan browser */ }
+  downloadBlob(filename, text, mime);
+  toast('Mengunduh ' + filename);
+}
+function readFile(input, cb) {
+  var file = input.files && input.files[0];
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function () { cb(String(reader.result || '')); input.value = ''; };
+  reader.onerror = function () { toast('File tidak bisa dibaca.'); input.value = ''; };
+  reader.readAsText(file);
+}
+
+/* ---------- Aksi ---------- */
+document.addEventListener('click', function (ev) {
+  var tabBtn = ev.target.closest('[data-tab]');
+  if (tabBtn) { tab = tabBtn.getAttribute('data-tab'); render(); return; }
+  if (ev.target.closest('[data-close]')) { closeSheet(); return; }
+  var quick = ev.target.closest('[data-quick]');
+  if (quick) {
+    var input = document.querySelector('input[name="' + quick.getAttribute('data-target') + '"]');
+    if (input) input.value = quick.getAttribute('data-quick');
+    return;
+  }
+  var el = ev.target.closest('[data-act]');
+  if (!el) return;
+  var act = el.getAttribute('data-act'), id = el.getAttribute('data-id');
+  var bon = state.bons.filter(function (b) { return b.id === id; })[0];
+  var tx = state.transactions.filter(function (t) { return t.id === id; })[0];
+
+  if (act === 'tx-new') txForm(el.getAttribute('data-type'));
+  else if (act === 'tx-edit' && tx) txForm(tx.type, tx);
+  else if (act === 'tx-del' && tx && confirm('Hapus transaksi ' + tx.category + ' ' + rp(tx.amount) + '?')) {
+    state.transactions = state.transactions.filter(function (t) { return t.id !== id; }); save(); render(); toast('Transaksi dihapus.');
+  }
+  else if (act === 'kas-filter') { kasFilter.type = el.getAttribute('data-v'); render(); }
+  else if (act === 'bon-filter') { bonFilter.status = el.getAttribute('data-v'); render(); }
+  else if (act === 'bon-new') bonForm(null);
+  else if (act === 'bon-edit' && bon) bonForm(bon);
+  else if (act === 'bon-pay' && bon) bonPayForm(bon);
+  else if (act === 'bon-del' && bon && confirm('Hapus bon ' + bon.name + ' sebesar ' + rp(bon.total) + '?')) {
+    state.bons = state.bons.filter(function (b) { return b.id !== id; }); save(); render(); toast('Bon dihapus.');
+  }
+  else if (act === 'nabung-hari-ini') {
+    var r = L.nabungHariIni(state, L.todayStr());
+    if (!r.ok) { toast(r.error); return; }
+    save(); render(); toast('Nabung hari ini ' + rp(r.amount) + ' tercatat. 🔥');
+  }
+  else if (act === 'harian-nabung') pocketAmountForm('Nabung jumlah lain', 'Jumlah nabung (Rp)', '', function (d) {
+    L.addSaving(state, { pocket: 'harian', type: 'nabung', amount: Math.abs(L.num(d.amount)), date: d.date, note: d.note }); done('Tabungan bertambah.');
+  });
+  else if (act === 'harian-ambil') pocketAmountForm('Ambil tabungan', 'Jumlah diambil (Rp)', '', function (d) {
+    var amt = Math.abs(L.num(d.amount));
+    if (amt > L.pocketBalance(state, 'harian')) { toast('Saldo Celengan Harian tidak cukup.'); return; }
+    L.addSaving(state, { pocket: 'harian', type: 'ambil', amount: -amt, date: d.date, note: d.note }); done('Tabungan diambil ' + rp(amt) + '.');
+  });
+  else if (act === 'harian-target') openSheet('Target Celengan Harian',
+    fAmount('target', 'Target nabung per hari (Rp)', state.settings.dailyTarget) +
+    '<p class="muted">Awalnya Rp10.000. Ganti sesuai kemampuan warungmu.</p>',
+    function () { var d = formData(); state.settings.dailyTarget = Math.max(0, L.num(d.target)) || 10000; done('Target harian jadi ' + rp(state.settings.dailyTarget) + '.'); });
+  else if (act === 'rokok-jual') pocketAmountForm('Penjualan rokok', 'Uang penjualan (Rp)',
+    '<label class="f">Jumlah batang terjual (boleh kosong)</label><input name="batang" type="number" inputmode="numeric" min="0">' +
+    fSwitch('recordCash', 'Catat juga ke kas warung', 'Awalnya mati: uangnya masuk kantong Uang Rokok. Nyalakan hanya kalau mau sekalian tercatat di kas.', false),
+    function (d) {
+      var rr = L.rokokEntry(state, 'jual', d.amount, { batang: d.batang, recordCash: !!d.recordCash, date: d.date, note: d.note });
+      if (!rr.ok) { toast(rr.error); return; } done('Penjualan rokok tercatat. Saldo rokok ' + rp(rr.balance) + '.');
+    });
+  else if (act === 'rokok-stok') pocketAmountForm('Beli stok rokok', 'Harga beli stok (Rp)',
+    '<label class="f">Jumlah bungkus (boleh kosong)</label><input name="bungkus" type="number" inputmode="numeric" min="0">' +
+    fSwitch('recordCash', 'Catat juga sebagai uang keluar kas', 'Awalnya mati: pembelian mengurangi kantong Uang Rokok. Nyalakan hanya kalau uangnya dari kas warung.', false),
+    function (d) {
+      var rr = L.rokokEntry(state, 'stok', d.amount, { bungkus: d.bungkus, recordCash: !!d.recordCash, date: d.date, note: d.note });
+      if (!rr.ok) { toast(rr.error); return; } done('Stok rokok tercatat. Saldo rokok ' + rp(rr.balance) + '.');
+    });
+  else if (act === 'rokok-ambil') pocketAmountForm('Ambil uang rokok', 'Jumlah diambil (Rp)', '', function (d) {
+    var rr = L.rokokEntry(state, 'ambil', d.amount, { date: d.date, note: d.note });
+    if (!rr.ok) { toast(rr.error); return; } done('Uang rokok diambil. Sisa ' + rp(rr.balance) + '.');
+  });
+  else if (act === 'botolan-setor') openSheet('Setoran penitip minuman',
+    fText('name', 'Nama penitip', '', 'mis. Pak Haji', true) +
+    fAmount('amount', 'Uang terkumpul untuk penitip (Rp)') +
+    '<label class="f">Botol terjual (boleh kosong)</label><input name="bottles" type="number" inputmode="numeric" min="0">' +
+    fDate('date') + fText('note', 'Catatan', '', 'boleh kosong') +
+    '<p class="muted">Uang ini milik penitip, tidak masuk kas warung.</p>',
+    function () {
+      var d = formData();
+      var rr = L.botolanDeposit(state, d.name, d.amount, { bottles: d.bottles, date: d.date, note: d.note });
+      if (!rr.ok) { toast(rr.error); return; } done('Setoran ' + d.name + ' tercatat di Celengan Botolan.');
+    });
+  else if (act === 'botolan-serah') {
+    var name = el.getAttribute('data-name');
+    var owed = 0; L.botolanOwed(state).forEach(function (p) { if (p.name === name) owed = p.owed; });
+    openSheet('Serahkan ke ' + name,
+      '<p class="muted">Yang harus diserahkan: <b>' + rp(owed) + '</b>. Isi sebagian bila belum semua.</p>' +
+      fAmount('amount', 'Jumlah diserahkan (Rp)', owed) + fDate('date') + fText('note', 'Catatan', '', 'boleh kosong'),
+      function () {
+        var d = formData();
+        var rr = L.botolanHandOver(state, name, d.amount, { date: d.date, note: d.note });
+        if (!rr.ok) { toast(rr.error); return; }
+        done('Diserahkan ' + rp(rr.handed) + ' ke ' + name + '. Sisa kewajiban ' + rp(rr.remaining) + '.');
+      });
+  }
+  else if (act === 'saving-del' && confirm('Hapus catatan kantong ini? Saldo kantong akan berubah.')) {
+    state.savings = state.savings.filter(function (s) { return s.id !== id; }); save(); render(); toast('Catatan dihapus.');
+  }
+  else if (act === 'export-json') {
+    var payload = { app: 'Buku Warung', version: APP_VERSION, exportedAt: new Date().toISOString(), data: state };
+    exportFile('buku-warung-cadangan-' + L.todayStr() + '.json', JSON.stringify(payload, null, 2), 'application/json');
+  }
+  else if (act === 'export-csv') exportFile('buku-warung-' + L.todayStr() + '.csv', L.txToCsv(state), 'text/csv');
+  else if (act === 'import-json-merge') document.getElementById('fileJsonMerge').click();
+  else if (act === 'import-json-replace') document.getElementById('fileJsonReplace').click();
+  else if (act === 'import-csv') document.getElementById('fileCsv').click();
+});
+
+document.addEventListener('input', function (ev) {
+  if (ev.target.id === 'kasQ') { kasFilter.q = ev.target.value; var pos = ev.target.selectionStart; render(); var n = document.getElementById('kasQ'); n.focus(); n.setSelectionRange(pos, pos); }
+  if (ev.target.id === 'bonQ') { bonFilter.q = ev.target.value; var p2 = ev.target.selectionStart; render(); var n2 = document.getElementById('bonQ'); n2.focus(); n2.setSelectionRange(p2, p2); }
+});
+document.addEventListener('change', function (ev) {
+  if (ev.target.id === 'kasMonth') { kasFilter.month = ev.target.value; render(); }
+  if (ev.target.id === 'reportMonth') { reportMonth = ev.target.value || L.todayStr().slice(0, 7); render(); }
+  if (ev.target.id === 'fileJsonMerge') readFile(ev.target, function (text) {
+    try { state = L.mergeState(state, JSON.parse(text)); save(); render(); toast('Cadangan digabung ke data sekarang.'); }
+    catch (e) { toast('File JSON tidak terbaca. Data lama tetap aman.'); }
+  });
+  if (ev.target.id === 'fileJsonReplace') readFile(ev.target, function (text) {
+    try {
+      var imported = L.normalizeState(JSON.parse(text));
+      if (!confirm('Ganti SEMUA data sekarang dengan isi file cadangan? Data sekarang akan hilang.')) return;
+      state = imported; save(); render(); toast('Data diganti dari file cadangan.');
+    } catch (e) { toast('File JSON tidak terbaca. Data lama tetap aman.'); }
+  });
+  if (ev.target.id === 'fileCsv') readFile(ev.target, function (text) {
+    var txs = L.csvToTx(text);
+    if (!txs.length) { toast('Tidak ada transaksi terbaca dari CSV itu.'); return; }
+    txs.forEach(function (t) { state.transactions.push(t); });
+    save(); render(); toast(txs.length + ' transaksi kas diimpor dari CSV.');
+  });
+});
+document.getElementById('sheetForm').addEventListener('submit', function (ev) {
+  ev.preventDefault();
+  if (sheetSubmit) sheetSubmit();
+});
+
+try { render(); } catch (e) {
+  document.getElementById('view').innerHTML = '<div class="empty">Aplikasi gagal membuka data tersimpan.<br><button class="btn btn-orange" onclick="localStorage.removeItem(\'' + L.STORAGE_KEY + '\');location.reload()">Mulai dari kosong</button></div>';
+}

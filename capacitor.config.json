@@ -1,0 +1,7 @@
+{
+  "appId": "com.bukuwarung",
+  "appName": "Buku Warung",
+  "webDir": "www",
+  "backgroundColor": "#ffffff",
+  "android": { "allowMixedContent": false }
+}
