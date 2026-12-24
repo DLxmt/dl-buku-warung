@@ -24,7 +24,7 @@ function applyUiSettings() {
   var dark = uiSettings.theme === 'gelap';
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   document.documentElement.style.zoom = String(uiSettings.scale / 100);
-  document.documentElement.style.setProperty('--ui-scale', String(uiSettings.scale / 100));
+  document.documentElement.style.setProperty('--ui-scale', String(uiSettings.scale / 100)); document.documentElement.style.setProperty('--nav-grow', String(uiSettings.scale <= 100 ? 1 : 1 + (uiSettings.scale - 100) / 100 * 0.7));
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', dark ? '#0b1220' : '#ffffff');
   var cap = window.Capacitor;
@@ -1301,7 +1301,7 @@ document.addEventListener('input', function (ev) {
   if (ev.target.id === 'scaleRange') {
     uiSettings.scale = Math.min(135, Math.max(70, Number(ev.target.value) || 100));
     document.documentElement.style.zoom = String(uiSettings.scale / 100);
-    document.documentElement.style.setProperty('--ui-scale', String(uiSettings.scale / 100));
+    document.documentElement.style.setProperty('--ui-scale', String(uiSettings.scale / 100)); document.documentElement.style.setProperty('--nav-grow', String(uiSettings.scale <= 100 ? 1 : 1 + (uiSettings.scale - 100) / 100 * 0.7));
     var lbl = document.getElementById('scaleLabel'); if (lbl) lbl.textContent = uiSettings.scale + '%';
   }
   if (ev.target.id === 'kasQ') { kasFilter.q = ev.target.value; var pos = ev.target.selectionStart; render(true); var n = document.getElementById('kasQ'); n.focus(); n.setSelectionRange(pos, pos); }

@@ -1,3 +1,6 @@
+## 0.3.8
+- Ikon dan teks navigator bawah membesar perlahan mengikuti skala di atas 100% (sampai 135%), tidak lagi tetap sementara bar-nya naik. Termasuk perbaikan 0.3.7 (nav aman dari nav bar HP, toast biru muda) yang build-nya gagal karena Maven 429.
+
 ## 0.3.7
 - Navigator bawah tidak lagi menutupi nav bar HP/konten di skala 70–135%: latar solid, jarak aman bawah diperbesar, ruang konten bawah ditambah.
 - Background toast chip jadi biru muda.
