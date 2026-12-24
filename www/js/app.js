@@ -1,6 +1,6 @@
 'use strict';
 var L = window.KasLogic;
-var APP_VERSION = '0.3.2';
+var APP_VERSION = '0.3.4';
 var state = load();
 var tab = 'beranda';
 var kasFilter = { q: '', type: 'semua', month: L.todayStr().slice(0, 7) };
@@ -46,13 +46,17 @@ var syncMeta = loadSyncMeta();
 var syncBusy = false;
 var syncTimer = null;
 var syncStatusText = '';
+var storageQuotaState = 'idle'; // idle | loading | done | error
+var storageQuotaText = '';
 
 function loadSyncMeta() {
-  var base = { enabled: true, email: '', refreshToken: '', accessToken: '', accessExpiresAt: 0, fileId: '', localUpdatedAt: '', lastSyncedUpdatedAt: '', lastSyncAt: '', deviceId: '' };
+  var base = { enabled: true, email: '', refreshToken: '', accessToken: '', accessExpiresAt: 0, fileId: '', localUpdatedAt: '', lastSyncedUpdatedAt: '', lastSyncAt: '', lastBackupSize: 0, backupFreq: 'manual', deviceId: '' };
   try {
     var raw = JSON.parse(localStorage.getItem(SYNC_META_KEY) || 'null');
     if (raw && typeof raw === 'object') for (var k in base) if (raw[k] !== undefined) base[k] = raw[k];
   } catch (e) {}
+  if (['manual', 'harian', 'mingguan'].indexOf(base.backupFreq) < 0) base.backupFreq = 'manual';
+  base.lastBackupSize = Number(base.lastBackupSize) || 0;
   if (!base.deviceId) base.deviceId = 'hp-' + Math.random().toString(36).slice(2, 10);
   return base;
 }
@@ -63,6 +67,46 @@ function oauthClientId() {
 }
 function syncConfigured() { return !!oauthClientId(); }
 function syncConnected() { return !!(syncMeta.refreshToken || syncMeta.accessToken); }
+function fmtBackupSize(bytes) {
+  var b = Number(bytes) || 0;
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1).replace('.', ',') + ' KB';
+  return (b / (1024 * 1024)).toFixed(1).replace('.', ',') + ' MB';
+}
+function fmtGB(bytes) {
+  var gb = (Number(bytes) || 0) / (1024 * 1024 * 1024);
+  return gb.toFixed(1).replace('.', ',') + ' GB';
+}
+function payloadBytes(text) {
+  try { return new Blob([text]).size; } catch (e) { return text.length; }
+}
+async function fetchStorageQuota() {
+  if (storageQuotaState === 'loading' || storageQuotaState === 'done') return;
+  if (!syncConnected() || !syncConfigured()) return;
+  storageQuotaState = 'loading';
+  try {
+    var r = await driveFetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota');
+    var data = await r.json();
+    var q = data && data.storageQuota;
+    if (!q || q.usage === undefined) throw new Error('KUOTA_TIDAK_TERSEDIA');
+    storageQuotaText = q.limit
+      ? fmtGB(q.usage) + ' dari ' + fmtGB(q.limit) + ' sudah terpakai'
+      : fmtGB(q.usage) + ' sudah terpakai';
+    storageQuotaState = 'done';
+  } catch (e) {
+    // Scope drive.appdata mungkin tidak diizinkan membaca kuota: jujur, jangan karang angka.
+    storageQuotaText = '';
+    storageQuotaState = 'error';
+  }
+  if (tab === 'data') render(true);
+}
+function backupDue() {
+  if (syncMeta.backupFreq !== 'harian' && syncMeta.backupFreq !== 'mingguan') return false;
+  if (!syncConnected() || !syncConfigured()) return false;
+  var interval = syncMeta.backupFreq === 'harian' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
+  var last = syncMeta.lastSyncAt ? Date.parse(syncMeta.lastSyncAt) : 0;
+  return !last || (Date.now() - last) >= interval;
+}
 function oauthPlugin() {
   var cap = window.Capacitor;
   return cap && cap.Plugins ? cap.Plugins.GenericOAuth2 : null;
@@ -145,6 +189,7 @@ function syncPayload(updatedAt) {
 }
 async function uploadSyncFile(existingId, updatedAt) {
   var body = syncPayload(updatedAt);
+  syncMeta.lastBackupSize = payloadBytes(body);
   if (existingId) {
     await driveFetch('https://www.googleapis.com/upload/drive/v3/files/' + existingId + '?uploadType=media', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: body });
     return existingId;
@@ -176,7 +221,7 @@ async function syncNow(reason) {
   if (syncBusy) return;
   if (!syncConfigured()) { syncStatusText = 'Sinkron otomatis belum dikonfigurasi (Client ID kosong).'; if (reason === 'manual') toast(syncStatusText); return; }
   if (!syncConnected()) { syncStatusText = 'Belum terhubung ke Google Drive.'; if (reason === 'manual') toast(syncStatusText); return; }
-  if (reason === 'otomatis' && !syncMeta.enabled) return;
+  if (reason === 'otomatis' && !syncMeta.enabled) return; // 'jadwal' (harian/mingguan) tetap jalan walau sinkron otomatis mati
   syncBusy = true;
   try {
     var file = await findSyncFile();
@@ -207,19 +252,20 @@ async function syncNow(reason) {
     } else if (file) {
       syncMeta.fileId = file.id;
     }
+    if (!syncMeta.lastBackupSize) syncMeta.lastBackupSize = payloadBytes(syncPayload(syncMeta.lastSyncedUpdatedAt || new Date().toISOString()));
     syncMeta.lastSyncAt = new Date().toISOString();
     syncStatusText = 'Sinkron terakhir ' + new Date(syncMeta.lastSyncAt).toLocaleString('id-ID') + '.';
     saveSyncMeta();
-    if (reason === 'manual') { toast('Sinkron Google Drive selesai.'); if (tab === 'data') render(); }
+    if (reason === 'manual') { toast('Cadangan Google Drive selesai.'); if (tab === 'data') render(true); }
   } catch (e) {
     syncStatusText = syncErrorText(e);
     if (reason === 'manual' || String(e && e.message) === 'TOKEN_KEDALUWARSA') toast(syncStatusText);
-    if (tab === 'data' && reason === 'manual') render();
+    if (tab === 'data' && reason === 'manual') render(true);
   } finally {
     syncBusy = false;
   }
 }
-async function connectDrive() {
+async function connectDrive() { // selalu tampilkan pemilih akun Google
   if (!syncConfigured()) { toast('Sinkron otomatis belum dikonfigurasi: isi GOOGLE_OAUTH_CLIENT_ID di www/js/config.js dulu (panduan di README).'); return; }
   var plugin = oauthPlugin();
   if (!plugin) { toast('Login Google hanya bisa dari aplikasi Android Buku Warung, bukan dari browser.'); return; }
@@ -230,16 +276,23 @@ async function connectDrive() {
       scope: 'https://www.googleapis.com/auth/drive.appdata openid email',
       resourceUrl: 'https://www.googleapis.com/oauth2/v3/userinfo',
       pkceEnabled: true,
-      additionalParameters: { access_type: 'offline', prompt: 'consent' },
+      additionalParameters: { access_type: 'offline', prompt: 'select_account consent' },
       android: { appId: oauthClientId(), responseType: 'code', redirectUrl: 'com.googleusercontent.apps.703450052661-bcg59nv59c9p06s321svo43ou0d6isjl:/oauth2redirect' }
     });
     var tok = parseTokenResponse(resp);
     if (!tok.accessToken) { toast('Login Google tidak mengembalikan token. Coba lagi.'); return; }
+    var prevEmail = syncMeta.email;
     storeTokens(tok);
     if (resp && resp.email) syncMeta.email = resp.email;
+    if (prevEmail && syncMeta.email && prevEmail !== syncMeta.email) {
+      // Ganti akun: file cadangan akun lama tidak berlaku untuk akun baru. Data lokal tetap.
+      syncMeta.fileId = ''; syncMeta.lastSyncedUpdatedAt = '';
+    }
+    storageQuotaState = 'idle'; storageQuotaText = '';
     syncMeta.enabled = true;
     saveSyncMeta();
     toast('Terhubung ke Google Drive' + (syncMeta.email ? ' (' + syncMeta.email + ')' : '') + '.');
+    fetchStorageQuota();
     if (tab === 'data') render();
     syncNow('manual');
   } catch (e) {
@@ -251,6 +304,7 @@ function disconnectDrive() {
   if (!confirm('Putuskan hubungan Google Drive? Data di HP dan di Drive tidak dihapus, sinkron otomatis berhenti.')) return;
   syncMeta.email = ''; syncMeta.refreshToken = ''; syncMeta.accessToken = ''; syncMeta.accessExpiresAt = 0; syncMeta.fileId = '';
   syncStatusText = 'Hubungan Google Drive diputus.';
+  storageQuotaState = 'idle'; storageQuotaText = '';
   saveSyncMeta();
   render();
   toast(syncStatusText);
@@ -348,7 +402,7 @@ function render(keepScroll) {
   else if (tab === 'celengan') v.innerHTML = viewCelengan();
   else if (tab === 'laporan') v.innerHTML = viewLaporan();
   else v.innerHTML = viewData();
-  window.scrollTo(0, keepScroll ? y : 0);
+  window.scrollTo(0, keepScroll === false ? 0 : y);
 }
 
 /* ---------- Beranda ---------- */
@@ -416,7 +470,10 @@ function shiftBoard(date) {
 function shiftSummaryCard(date) {
   var by = L.salesByShift(state, date);
   return '<div class="card shift-summary"><b>Hasil penjualan hari ini</b><div class="shift-totals">' +
-    L.SHIFTS.map(function (sh) { return '<span>' + L.SHIFT_LABELS[sh] + '<b>' + rp(by[sh].total) + '</b></span>'; }).join('') + '</div></div>';
+    '<span>' + L.SHIFT_LABELS.pagi + '<b>' + rp(by.pagi.total) + '</b></span>' +
+    '<span>🐷 Total ' + esc(pMeta('harian').name) + '<b>' + rp(L.pocketBalance(state, 'harian')) + '</b></span>' +
+    '<span>' + L.SHIFT_LABELS.malam + '<b>' + rp(by.malam.total) + '</b></span>' +
+    '</div></div>';
 }
 
 
@@ -713,20 +770,50 @@ async function checkUpdate() {
 function viewData() {
   var lastBackup = '';
   try { lastBackup = localStorage.getItem('dl-buku-warung:last-drive-backup') || ''; } catch (e) {}
-  var syncHtml;
-  if (!syncConfigured()) {
-    syncHtml = '<p class="muted"><b>Sinkron otomatis belum dikonfigurasi.</b> Isi GOOGLE_OAUTH_CLIENT_ID di www/js/config.js (panduan Google Cloud Console ada di README). Backup/restore manual di bawah tetap bisa dipakai.</p>';
-  } else if (!syncConnected()) {
-    syncHtml = '<p class="muted">Hubungkan akun Google sekali, sesudah itu catatan tersinkron otomatis ke folder khusus aplikasi di Google Drive setiap ada perubahan.</p>' +
-      '<div class="actions"><button class="btn btn-blue btn-small" data-act="drive-connect">🔗 Hubungkan Google Drive</button></div>';
+  var connected = syncConnected();
+  var configured = syncConfigured();
+  if (connected && configured && storageQuotaState === 'idle') fetchStorageQuota();
+  var lastSize = syncMeta.lastBackupSize || (syncMeta.lastSyncAt ? payloadBytes(syncPayload(syncMeta.lastSyncedUpdatedAt || syncMeta.lastSyncAt)) : 0);
+  var backupStatus, backupLast;
+  if (!configured) {
+    backupStatus = 'Cadangan Google Drive belum dikonfigurasi';
+    backupLast = 'Isi GOOGLE_OAUTH_CLIENT_ID di www/js/config.js (panduan Google Cloud Console ada di README). Backup/restore manual di bawah tetap bisa dipakai.';
+  } else if (!connected) {
+    backupStatus = 'Catatan belum dicadangkan ke Google Drive';
+    backupLast = 'Pilih akun Google kamu, sesudah itu catatan dicadangkan ke folder khusus aplikasi di Google Drive akun itu.';
+  } else if (syncMeta.lastSyncAt) {
+    backupStatus = 'Catatan Anda dicadangkan';
+    backupLast = 'Cadangan terakhir: ' + new Date(syncMeta.lastSyncAt).toLocaleString('id-ID') + (lastSize ? ' · ' + fmtBackupSize(lastSize) : '');
   } else {
-    syncHtml = '<div class="kv"><span>Status</span><b>Terhubung' + (syncMeta.email ? ' · ' + esc(syncMeta.email) : '') + '</b></div>' +
-      '<label class="switchrow"><input type="checkbox" id="syncToggle"' + (syncMeta.enabled ? ' checked' : '') + '><span>Sinkron otomatis<small>Upload otomatis ±3 detik sesudah data berubah; cek versi Drive saat aplikasi dibuka dan saat kembali online.</small></span></label>' +
-      '<div class="actions"><button class="btn btn-blue btn-small" data-act="drive-sync-now">🔄 Sinkron sekarang</button>' +
-      '<button class="btn btn-ghost btn-small" data-act="drive-disconnect">Putuskan</button></div>' +
-      (syncMeta.lastSyncAt ? '<div class="kv"><span>Sinkron terakhir</span><b>' + esc(new Date(syncMeta.lastSyncAt).toLocaleString('id-ID')) + '</b></div>' : '<p class="muted">Belum pernah sinkron dari perangkat ini.</p>');
+    backupStatus = 'Terhubung ke Google Drive';
+    backupLast = 'Belum pernah mencadangkan dari perangkat ini. Ketuk Cadangkan Sekarang.';
   }
-  if (syncStatusText) syncHtml += '<p class="muted">' + esc(syncStatusText) + '</p>';
+  var quotaLine;
+  if (!connected) quotaLine = 'Hubungkan akun Google untuk melihat penyimpanan.';
+  else if (storageQuotaState === 'done') quotaLine = storageQuotaText;
+  else if (storageQuotaState === 'error') quotaLine = 'Kuota tidak bisa dibaca dari aplikasi ini. Ketuk Buka untuk melihatnya di Google.';
+  else quotaLine = 'Memeriksa penyimpanan…';
+  var freqSeg = ['manual', 'harian', 'mingguan'].map(function (f) {
+    var label = f === 'manual' ? 'Manual' : (f === 'harian' ? 'Harian' : 'Mingguan');
+    return '<button class="seg-btn' + (syncMeta.backupFreq === f ? ' on' : '') + '" data-act="backup-freq" data-v="' + f + '">' + label + '</button>';
+  }).join('');
+  var syncHtml =
+    '<div class="backup-head"><div class="backup-cloud" aria-hidden="true">☁️<span class="backup-check">' + (connected && syncMeta.lastSyncAt ? '✅' : '') + '</span></div>' +
+    '<b class="backup-status">' + esc(backupStatus) + '</b>' +
+    '<p class="muted backup-last">' + esc(backupLast) + '</p>' +
+    '<button class="btn btn-ghost backup-now" data-act="drive-backup-now"' + (configured ? '' : ' disabled') + '>Cadangkan Sekarang</button></div>' +
+    '<div class="kv backup-row"><span class="grow"><b>Akun Google</b><small class="muted">' + esc(connected ? (syncMeta.email || 'Terhubung (email tidak terbaca)') : 'Belum ada akun terhubung') + '</small></span>' +
+    '<button class="btn btn-ghost btn-small" data-act="drive-connect">' + (connected ? 'Ganti akun' : 'Pilih akun') + '</button></div>' +
+    '<div class="kv backup-row"><span class="grow"><b>Kelola penyimpanan Google</b><small class="muted">' + esc(quotaLine) + '</small></span>' +
+    '<button class="btn btn-ghost btn-small" data-act="open-storage">Buka</button></div>' +
+    '<div class="backup-settings"><b>Pengaturan Cadangan</b>' +
+    '<div class="kv backup-row"><span class="grow">Frekuensi cadangan<small class="muted">Harian/mingguan dicadangkan saat aplikasi dibuka bila sudah waktunya (bukan di latar belakang).</small></span>' +
+    '<span class="seg">' + freqSeg + '</span></div>' +
+    '<label class="switchrow"><input type="checkbox" id="syncToggle"' + (syncMeta.enabled ? ' checked' : '') + '><span>Sinkron otomatis<small>Upload otomatis ±3 detik sesudah data berubah; cek versi Drive saat aplikasi dibuka dan saat kembali online.</small></span></label></div>' +
+    '<div class="actions"><button class="btn btn-teal btn-small" data-act="drive-restore">♻️ Pulihkan dari cadangan</button>' +
+    (connected ? '<button class="btn btn-ghost btn-small" data-act="drive-disconnect">Putuskan</button>' : '') + '</div>' +
+    '<p class="muted">Catatan: selama aplikasi masih mode <b>Testing</b> di Google Cloud, akun Google yang dipilih harus terdaftar sebagai <b>test user</b> — akun lain akan ditolak Google saat login.</p>' +
+    (syncStatusText ? '<p class="muted">' + esc(syncStatusText) + '</p>' : '');
   return '<h2 class="section">Pengaturan aplikasi</h2>' +
     '<div class="card"><div class="kv"><span>🎨 Tema</span><span class="seg">' +
       '<button class="seg-btn' + (uiSettings.theme === 'terang' ? ' on' : '') + '" data-act="theme-set" data-v="terang">☀️ Terang</button>' +
@@ -734,8 +821,8 @@ function viewData() {
     '<div class="scale-row"><span>🔍 Skala tampilan</span><b id="scaleLabel">' + uiSettings.scale + '%</b></div>' +
     '<input id="scaleRange" type="range" min="70" max="150" step="5" value="' + uiSettings.scale + '" aria-label="Skala tampilan">' +
     '<div class="scale-marks"><span>70%</span><span>100%</span><span>150%</span></div></div>' +
-    '<h2 class="section">Google Drive</h2>' +
-    '<div class="card"><h3 style="margin:0 0 8px">Sinkron otomatis</h3>' + syncHtml + '</div>' +
+    '<h2 class="section">☁️ Cadangan</h2>' +
+    '<div class="card backup-card">' + syncHtml + '</div>' +
     '<div class="card"><h3 style="margin:0 0 8px">Backup & restore manual</h3>' +
     '<p class="muted">Backup semua catatan ke Google Drive, atau restore dari file backup di Drive. Tanpa login tambahan — memakai aplikasi Google Drive yang sudah ada di HP ini.</p>' +
     '<div class="actions"><button class="btn btn-blue btn-small" data-act="drive-backup">☁️ Backup ke Google Drive</button>' +
@@ -917,7 +1004,7 @@ document.addEventListener('input', function (ev) {
 });
 document.addEventListener('click', function (ev) {
   var tabBtn = ev.target.closest('[data-tab]');
-  if (tabBtn) { tab = tabBtn.getAttribute('data-tab'); render(); return; }
+  if (tabBtn) { tab = tabBtn.getAttribute('data-tab'); render(false); return; }
   if (ev.target.closest('[data-close]')) { closeSheet(); return; }
   var quick = ev.target.closest('[data-quick]');
   if (quick) {
@@ -1137,6 +1224,16 @@ document.addEventListener('click', function (ev) {
   else if (act === 'check-update') checkUpdate();
   else if (act === 'open-update') window.open('https://github.com/DLxmt/dl-buku-warung/actions', '_blank');
   else if (act === 'drive-connect') connectDrive();
+  else if (act === 'drive-backup-now') { if (syncConnected()) syncNow('manual'); else connectDrive(); }
+  else if (act === 'open-storage') window.open('https://one.google.com/storage', '_blank');
+  else if (act === 'backup-freq') {
+    var fv = el.getAttribute('data-v');
+    if (['manual', 'harian', 'mingguan'].indexOf(fv) >= 0) {
+      syncMeta.backupFreq = fv; saveSyncMeta(); render(true);
+      toast('Frekuensi cadangan: ' + (fv === 'manual' ? 'Manual' : fv === 'harian' ? 'Harian' : 'Mingguan') + '.');
+      if (backupDue()) syncNow('jadwal');
+    }
+  }
   else if (act === 'drive-sync-now') syncNow('manual');
   else if (act === 'drive-disconnect') disconnectDrive();
 });
@@ -1195,4 +1292,4 @@ applyUiSettings();
 try { render(); } catch (e) {
   document.getElementById('view').innerHTML = '<div class="empty">Aplikasi gagal membuka data tersimpan.<br><button class="btn btn-orange" onclick="localStorage.removeItem(\'' + L.STORAGE_KEY + '\');location.reload()">Mulai dari kosong</button></div>';
 }
-syncNow('otomatis');
+if (backupDue()) syncNow('jadwal'); else syncNow('otomatis');

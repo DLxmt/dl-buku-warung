@@ -1,5 +1,14 @@
 # Catatan Perubahan
 
+## 0.3.4 — 24 Desember 2026
+
+- ☁️ **Kartu Cadangan gaya WhatsApp** di tab Data: status "Catatan Anda dicadangkan" / "Catatan belum dicadangkan ke Google Drive", "Cadangan terakhir: waktu · ukuran file", tombol **Cadangkan Sekarang** (bila belum terhubung, mulai login dulu).
+- 👤 **Akun Google bisa dipilih sendiri**: baris Akun Google menampilkan email terhubung + tombol **Pilih akun / Ganti akun**; login selalu menampilkan pemilih akun Google (`prompt=select_account consent`). Ganti akun tidak menghapus data lokal. Catatan jujur di UI: selama mode Testing, akun yang dipilih harus test user di Google Cloud, akun lain ditolak Google.
+- 🗄️ **Kelola penyimpanan Google**: mencoba membaca kuota Drive (`about?fields=storageQuota`) dan menampilkan "X GB dari Y GB sudah terpakai"; bila Google menolak (scope aplikasi terbatas), tampil teks jujur + tombol **Buka** ke halaman penyimpanan Google — angka tidak dikarang.
+- ⚙️ **Pengaturan Cadangan**: frekuensi **Manual / Harian / Mingguan** + toggle sinkron otomatis yang sudah ada. Harian/mingguan dicadangkan saat aplikasi dibuka bila cadangan terakhir sudah lewat intervalnya (bukan layanan latar belakang).
+- ♻️ Tombol **Pulihkan dari cadangan** di kartu Cadangan; backup/restore manual dan sinkron otomatis tetap bekerja seperti sebelumnya.
+- Termasuk perbaikan 0.3.3: menekan Cek pembaruan tidak lagi membuat halaman melompat ke atas, dan kotak Sore di Beranda diganti Total Celengan Harian.
+
 ## 0.3.2 — 24 Desember 2026
 
 - 👁️ **Fitur mata sembunyi saldo**: tombol mata di header; semua nominal di aplikasi jadi Rp•••••• (saldo, Beranda, Kas, Bon, Celengan, Laporan), pilihan tersimpan. Angka yang sedang diketik di formulir tetap terlihat, stok batang/botol tetap terlihat.

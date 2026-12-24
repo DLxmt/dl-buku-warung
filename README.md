@@ -6,7 +6,7 @@
 
 **Catatan kas, bon, dan celengan — rapi, berwarna, dan gampang dipakai setiap hari.**
 
-`v0.3.2` · `com.bukuwarung` · `Android` · `Offline + Google Drive`
+`v0.3.4` · `com.bukuwarung` · `Android` · `Offline + Google Drive`
 
 </div>
 
@@ -51,10 +51,14 @@
 - 🧾 Total bon belum lunas
 - 🐷 Ringkasan kantong celengan
 
-### ☁️ Google Drive
+### ☁️ Cadangan Google Drive
+- ☁️ **Kartu Cadangan** — status "Catatan Anda dicadangkan", cadangan terakhir + ukuran file, tombol **Cadangkan Sekarang**
+- 👤 **Pilih / ganti akun Google sendiri** — pemilih akun Google selalu ditampilkan saat login
+- 🗄️ **Kelola penyimpanan Google** — kuota terpakai bila Google mengizinkan dibaca, atau buka halaman penyimpanan Google
+- ⚙️ **Pengaturan Cadangan** — frekuensi Manual / Harian / Mingguan (dicadangkan saat aplikasi dibuka bila sudah waktunya) + sinkron otomatis
 - 🔄 **Sinkron otomatis** — login sekali, perubahan langsung tersimpan ke Drive
 - 💾 **Backup manual** ke Google Drive
-- ♻️ **Restore** dari Google Drive dengan konfirmasi isi file
+- ♻️ **Pulihkan dari cadangan** / restore dari Google Drive dengan konfirmasi isi file
 
 ### ⚙️ Pengaturan aplikasi
 - 🔄 **Cek update** — lihat apakah ada versi Buku Warung yang lebih baru, langsung dari aplikasi

@@ -230,3 +230,20 @@ body{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
 .ml-act{text-align:right!important;white-space:nowrap}
 .ml-act .mini-btn{margin-left:4px}
 html[data-theme="dark"] .ml-table thead th{background:#16283f}
+
+/* 0.3.4: kartu Cadangan gaya WhatsApp */
+.backup-card{padding:14px}
+.backup-head{text-align:center;padding:6px 2px 12px;border-bottom:1px solid var(--line)}
+.backup-cloud{font-size:52px;line-height:1.15;position:relative;display:inline-block}
+.backup-check{position:absolute;right:-16px;bottom:2px;font-size:20px}
+.backup-status{display:block;font-size:17px;margin-top:6px}
+.backup-last{margin:4px 0 12px}
+.backup-now{width:100%;border-radius:999px;color:var(--green);border-color:var(--line);font-weight:800}
+.backup-now:disabled{opacity:.5}
+.backup-row{align-items:center}
+.backup-row .grow b{display:block}
+.backup-row .grow small{display:block;margin-top:2px;overflow-wrap:anywhere}
+.backup-row .btn{flex:none}
+.backup-row .seg{flex:none;flex-wrap:wrap;justify-content:flex-end}
+.backup-settings{padding-top:10px}
+.backup-settings .switchrow{margin-top:10px}
